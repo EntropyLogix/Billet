@@ -139,23 +139,28 @@ the two modes differ only in who answers a stop and in `changes needed`
   role runs in the agent of the supervisor session with its default model
   and effort, and one extra auditor runs. `--profile NAME` chooses another
   profile for a new run; it applies only to the IDs of its command.
-- The optional key `supervisor.projects` is an object that maps a main
-  checkout root to a profile name: `{"ROOT": "NAME"}`. ROOT is found and
-  compared in the same way as ROOT in the top-level `navigator` key. The
-  order is: `--profile NAME`, then the entry of the project, then
-  `supervisor.default`. `work`, cruise and `session one` take
-  `--profile NAME` and `--role ROLE=NAME[,NAME...]`; `receive` uses the
-  default lookup and has no `--profile` option. The project entry applies
-  to every agent that starts the run, in `work`, `session one`,
-  `navigate cruise` and `receive`. In a linked worktree the result is the
-  same as in the main checkout. `receive` still runs only in the main
-  checkout and uses the entry of that checkout.
-  `blt-loop config --show` marks the project's default profile as coming
-  from the project entry, and the header of `work` and cruise says
-  `(project entry)`. A value that is not an object, or a NAME that is
-  not a text or not a profile, is a problem of the file with the path
-  `supervisor.projects.ROOT`. An entry for a directory that does not
-  exist is not a problem. Files without `projects` work as before.
+- A project may also have an optional local loop file: `.blt/loop.json`
+  in the main checkout (or `loop.json` in `BLT_DIR`). It holds only
+  `supervisor`, with optional `default`, `profiles` and `agents`. Other
+  settings stay only in the person's loop file. Never read from a linked
+  worktree or a contribution in `receive`. Search order for `work`,
+  `navigate cruise`, `session one` and `receive`:
+  - Profile and named agent: first the local file, then the person's file.
+    A local entry replaces the whole entry with the same name.
+  - Default (with no `--profile`): first the local `default`; if that
+    gives no profile for this agent, the person's `default`. Then look up
+    that profile name by the rule above.
+  - `--profile NAME` looks up NAME by the rule above; `--role` then
+    replaces the roles it names.
+  A local default may name a profile in the person's file, and a local
+  profile may use agents from the person's file; the person's file must
+  be valid on its own. One of the two files is enough. A problem in
+  either file refuses the run and names that file.
+  `blt-loop config --show` names both files when the local one exists and
+  marks local profiles, agents and defaults with `(local)`; `work` and
+  cruise headers mark local profiles with `(local)`. Billet does not
+  commit or `.gitignore` the local file, and `blt check` stays clean
+  with it.
 - The optional key `supervisor.agents` is an object of names and entries.
   An agent name is not empty, is not `none`, and has no comma, `=`, white
   space or control character. An entry has the same fields and checks as a
@@ -861,9 +866,8 @@ ended with events not yet read prints them and the end lines once, then is
 gone. `--parallel`, `--rounds` and `--allow-peak` on a running run are
 refused. `--profile` and `--role` apply only to the IDs of the same command,
 when a run starts and when IDs are added to a running run. The default
-profile of the run is the project entry in `supervisor.projects`, else the
-default profile of the loop file for the agent that starts the run, also
-when the first command has `--profile`. An ID
+profile of the run comes from the [search order](#supervisor) for the
+agent that starts the run, also when the first command has `--profile`. An ID
 without `--profile` takes it as it was when the run started. When the loop
 file has no default for that agent, a start with `--profile` works; a later
 added ID without `--profile` is refused, and the message lists the

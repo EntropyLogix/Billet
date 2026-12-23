@@ -757,6 +757,12 @@ impl Receive {
                 return Err(self.main_changes_stop(ff));
             }
             let path = &entry[3..];
+            if path == b".blt/loop.json" {
+                if all_paths.iter().any(|p| paths_overlap(p, path)) {
+                    return Err(self.main_changes_stop(ff));
+                }
+                continue;
+            }
             let key = path_issue_key(path);
             let nested =
                 xy == b"??" && path.ends_with(b"/") && self.is_nested_checkout_root(path)?;
@@ -801,7 +807,7 @@ impl Receive {
         for entry in &local {
             let xy = entry.get(..2).unwrap_or_default();
             let path = &entry[3..];
-            if nested_paths.contains(path) {
+            if path == b".blt/loop.json" || nested_paths.contains(path) {
                 continue;
             }
             if (xy.starts_with(b"A")

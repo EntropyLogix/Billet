@@ -2118,6 +2118,12 @@ pub(crate) fn issue_state_bytes(
     session_state::put_setting(&mut settings, "engine", "1");
     session_state::put_setting(&mut settings, "profile", &roles.chosen);
     session_state::put_setting(&mut settings, "why", &roles.why);
+    if roles.profile_local {
+        session_state::put_setting(&mut settings, "profile_local", "1");
+    }
+    if let Some(encoded) = roles.sources.encode(roles.profile_local) {
+        session_state::put_setting(&mut settings, "sources", &encoded);
+    }
     session_state::put_setting(&mut settings, "file", &String::from_utf8_lossy(&roles.file));
     session_state::put_setting(&mut settings, "limit", limit);
     session_state::put_setting(&mut settings, "base", &issue.rounds.to_string());

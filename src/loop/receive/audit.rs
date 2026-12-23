@@ -2,7 +2,6 @@ use super::exec::{run_timed_cmd, unique_dir_in};
 use super::{
     Receive, ReceiveErr, now_utc_iso, safe_line, sanitize_display, valid_iso8601_utc, valid_sha,
 };
-use crate::config;
 use crate::json::{self, J};
 use crate::{os_from_bytes, path_bytes, quote};
 use std::collections::{BTreeMap, BTreeSet};
@@ -471,20 +470,15 @@ impl Receive {
             .map_err(|_| ())
     }
 
-    fn audit_profile(&self) -> Result<Vec<AuditRole>, ReceiveErr> {
+    fn audit_profile(
+        &self,
+        files: &crate::config::LoopFiles,
+    ) -> Result<Vec<AuditRole>, ReceiveErr> {
         let retry = String::from_utf8_lossy(&self.retry);
-        let lf = config::read_loop_file(&self.main, "");
-        let file_str = String::from_utf8_lossy(&lf.path);
-        if !lf.problems.is_empty() {
-            return Err(self.stop(
-                &format!("the loop file {file_str} is not valid:"),
-                &format!("fix the loop file, then run {retry} again"),
-                None,
-            ));
-        }
         let agent = own_agent();
-        let Some(sup) = lf.value.as_ref().and_then(|v| v.get("supervisor")) else {
+        if !files.has_supervisor() {
             if agent.is_empty() {
+                let file_str = files.either_path_text();
                 return Err(self.stop(
                     &format!("there is no audit profile in the loop file {file_str}, and blt-loop cannot tell which agent runs this session."),
                     &format!("fix the loop file, then run {retry} again"),
@@ -505,32 +499,24 @@ impl Receive {
                     effort: String::new(),
                 },
             ]);
-        };
-        let resolved = crate::session::default_in_supervisor(sup, &self.main, agent);
-        let profile_name = resolved
-            .as_ref()
-            .map(|(name, _)| name.clone())
-            .unwrap_or_default();
-        let empty_project_profile = resolved
-            .as_ref()
-            .is_some_and(|(name, why)| name.is_empty() && why == "project entry");
-        if profile_name.is_empty() && !empty_project_profile {
+        }
+        let Some((profile_name, _, _)) = files.resolve_default(agent) else {
             let who = if agent.is_empty() {
                 "an agent that blt-loop cannot tell".to_string()
             } else {
                 format!("the agent {agent}")
             };
+            let msg = files.no_default_message(&who);
             return Err(self.stop(
-                &format!("the loop file {file_str} has no default profile for {who}: \"supervisor.default\" has no entry for it and no \"*\" entry."),
+                &msg,
                 &format!("fix the loop file, then run {retry} again"),
                 None,
             ));
-        }
-        let audit_obj = sup
-            .get("profiles")
-            .and_then(|p| p.get(&profile_name))
-            .and_then(|p| p.get("audit"));
-        let named = sup.get("agents").and_then(J::fields).unwrap_or(&[]);
+        };
+        let audit_obj = files
+            .find_profile(&profile_name)
+            .and_then(|(p, _)| p.get("audit"));
+        let named = files.merged_agents_with_source();
         let entry_to_role = |name: String, item: &J| {
             let item = match item {
                 J::Arr(items) => items.first().unwrap_or(item),
@@ -539,8 +525,8 @@ impl Receive {
             let item = match item {
                 J::Str(agent_name) => named
                     .iter()
-                    .find(|(known, _)| known == agent_name)
-                    .map(|(_, entry)| entry)
+                    .find(|(known, _, _)| known == agent_name)
+                    .map(|(_, entry, _)| entry)
                     .unwrap_or(item),
                 other => other,
             };
@@ -997,9 +983,12 @@ impl Receive {
         Ok(agent_out)
     }
 
-    pub(crate) fn run_audits(&mut self) -> Result<(), ReceiveErr> {
+    pub(crate) fn run_audits(
+        &mut self,
+        files: &crate::config::LoopFiles,
+    ) -> Result<(), ReceiveErr> {
         self.accepted = false;
-        let roles = self.audit_profile()?;
+        let roles = self.audit_profile(files)?;
         let round_dir = self.report_round()?;
         self.round_dir = Some(round_dir.clone());
         let base = self.audit_base.clone();

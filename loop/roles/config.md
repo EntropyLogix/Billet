@@ -8,7 +8,14 @@ with every problem:
   when the person asks in words (`invoke`), when blt-loop signals (`signal`),
   the agent, model and effort of each role that `{{LOOP}} work ID` starts,
   and if the navigator commits its notes after each edit
-  (`navigator_commit`).
+  (`navigator_commit`);
+- the optional local loop file `{{LOCAL_LOOP_FILE}}`: project-only
+  `supervisor` (`default`, `profiles`, `agents`, each optional); other
+  settings stay only in `{{LOOP_FILE}}`. Profiles, named agents and the
+  default are looked up first in `{{LOCAL_LOOP_FILE}}`, then in
+  `{{LOOP_FILE}}`; a local entry replaces the whole entry with the same
+  name. One of the two files is enough, and `{{LOOP_FILE}}` must be valid
+  on its own.
 
 ## The modes
 
@@ -48,7 +55,7 @@ issue in progress keeps the worktree its handoff records.
 - `invoke` is what an agent does when the person asks for a role in
   words: `off` (also with no key): it only gives the command; `here`: it
   takes the role in its own session; `session`: it starts the role in a
-  new session, with the default profile of the project or its agent. The person's words ("here", "in
+  new session, with the default profile for its agent. The person's words ("here", "in
   a new session") override the value.
 - `signal` is optional: `"all"` rings the bell and shows a desktop
   notification, `"bell"` rings only the bell, and `"off"` (also with no key,
@@ -104,25 +111,16 @@ issue in progress keeps the worktree its handoff records.
 - `default` is a profile name, or an object that maps an agent to a profile:
   `{"claude": "main", "pi": "other", "*": "main"}`. Keys are
   `claude`, `codex`, `agy`, `opencode`, `devin`, `pi` and `*`.
-- `projects` is optional: an object that maps a main checkout root to a
-  profile name, for example `{"/path/to/repo": "other"}`. ROOT is found
-  and compared as in `navigator`. The order is: `--profile NAME`, then the
-  entry of the project, then `default`. `work`, cruise and `session one`
-  take `--profile NAME` and `--role ROLE=NAME[,NAME...]`; `receive` uses
-  the default lookup and has no `--profile` option. `receive` still runs
-  only in the main checkout and uses the entry of that checkout. The
-  project entry applies to every agent that starts the run, in `work`,
-  `session one`, `navigate cruise` and `receive`. An entry for a directory
-  that does not exist is not a problem.
-- `work` takes the project entry, else the profile of the agent of its own
-  session, else the `*` profile; with none, it refuses. `--profile NAME`
-  chooses another for a new run and applies only to the IDs of its
-  command. `--profile` is for the IDs of
+- `work` takes the default profile (by the search order above)
+  for the agent of its own session or `*`; with none, it refuses.
+  `--profile NAME` chooses another for a new run and applies only to the
+  IDs of its command. `--profile` is for the IDs of
   its command, not the whole run. `--role ROLE=NAME[,NAME...]`
   chooses named agents for one role (`designer`, `architect`, `dev`,
   `gate`, `audit`, `lead` or `closer`) in a new run: a list is the order on
   a usage limit, `lead` also sets the contract auditor, `audit=A,B` is one
   extra auditor, `gate=none` turns the gate off and `gate=NAME` turns it on.
+  `receive` uses the default lookup and has no `--profile` option.
 - `navigator_commit` is optional: `"on"` commits the navigator notes
   after each notes edit; `"off"` (also with no key) does not. When the
   notes are inside the project repository, the header warns that the
@@ -161,15 +159,16 @@ issue in progress keeps the worktree its handoff records.
    choose for the person. Keep the other keys of the loop file as they
    are.
 7. Profile: make one only when the person wants one; a file with only
-   `"invoke"` is valid. Ask its name, and the agent, model and effort of
+   `"invoke"` is valid. Ask whether the new profile goes in `{{LOOP_FILE}}`
+   or `{{LOCAL_LOOP_FILE}}`. Ask its name, and the agent, model and effort of
    each role (for `devin`, use `""` as `effort`), peak hours if
    any, how many extra auditors with which agents, the optional gate
    auditor, and `rounds` (no key means 3). Do not make up model names: you
    may propose one, and the person says yes to each.
    With two or more profiles, ask which profile each agent takes
    (`default` as an object, `*` for the rest). Keep the loop file's
-   `supervisor.projects`, `navigator` (including `model`), `receive`,
-   `signal`, `navigator_commit` and `stats` keys as they are.
+   `navigator` (including `model`), `receive`, `signal`,
+   `navigator_commit` and `stats` keys as they are.
 8. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.
@@ -185,7 +184,7 @@ issue in progress keeps the worktree its handoff records.
 
 ## Limits
 
-- Write only `{{CONFIG}}` (its `loop` section) and `{{LOOP_FILE}}`. Change
+- Write only `{{CONFIG}}` (its `loop` section), `{{LOOP_FILE}}` and `{{LOCAL_LOOP_FILE}}`. Change
   no code, loop documents or issues; run no `blt` command that changes the
   registry.
 - Do not commit, push or tag. Tell the person that `{{CONFIG}}` is not

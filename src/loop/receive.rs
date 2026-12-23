@@ -469,23 +469,21 @@ impl Receive {
         };
         self.start_steps(step_plan(self.mode, first_wait));
         self.preflight()?;
-        let lf = crate::config::read_loop_file(&self.main, "");
-        if !lf.problems.is_empty() {
-            let path_text = String::from_utf8_lossy(&lf.path);
-            let probs = String::from_utf8_lossy(&lf.problems);
-            let loop_s = String::from_utf8_lossy(&self.loop_name);
+        let files = crate::config::read_loop_files(&self.main, None, "");
+        if let Some((message, lines)) = files.problems_refusal(&self.loop_name) {
             let mut err = io::stderr().lock();
-            let _ = writeln!(err, "blt-loop: the loop file {path_text} is not valid:");
-            let _ = writeln!(err, "{probs}");
+            let _ = writeln!(err, "blt-loop: {}", String::from_utf8_lossy(&message));
+            for line in lines.iter().take(lines.len().saturating_sub(1)) {
+                let _ = writeln!(err, "{}", String::from_utf8_lossy(line));
+            }
             self.write_stopped(&mut err);
             let _ = writeln!(err, "Verdict: not merged");
-            let _ = writeln!(
-                err,
-                "Next: the person runs {loop_s} config, or corrects the file by hand"
-            );
+            if let Some(next) = lines.last() {
+                let _ = writeln!(err, "{}", String::from_utf8_lossy(next));
+            }
             return Err(ReceiveErr::Stop(2));
         }
-        let ci_wait_secs = extract_ci_wait_seconds(lf.value.as_ref());
+        let ci_wait_secs = extract_ci_wait_seconds(files.global.value.as_ref());
         self.read_pr()?;
         self.local_init()?;
         println!(
@@ -559,7 +557,7 @@ impl Receive {
                 if self.audit_record.is_none() {
                     self.audit_input()?;
                 }
-                self.run_audits()?;
+                self.run_audits(&files)?;
                 if self.accepted {
                     self.audit_fresh = true;
                     self.audit_line = "Audit: accepted".to_string();

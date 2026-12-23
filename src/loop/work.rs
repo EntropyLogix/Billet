@@ -343,7 +343,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     if !attached {
         let chosen = profile.clone().unwrap_or_default();
-        let file = config::read_loop_file(&run.issue.root, &chosen);
+        let files = config::read_loop_files(&run.issue.root, run.issue.blt_dir.as_deref(), &chosen);
         let mut extra_next = b"Next: install what is missing, then run ".to_vec();
         extra_next.extend_from_slice(&run.loop_name);
         extra_next.extend_from_slice(b" work ");
@@ -351,7 +351,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         extra_next.extend_from_slice(b" again");
         let roles = match session::choose_roles(
             &run,
-            &file,
+            &files,
             profile.as_deref(),
             &role_options,
             &extra_next,
@@ -410,17 +410,18 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     let chosen = run.state().run_value("profile").unwrap_or_default();
     let source = run.state().run_value("why").unwrap_or_default();
-    let empty_project_profile = chosen.is_empty() && source == "project entry";
-    if !chosen.is_empty() || empty_project_profile {
+    let is_local = run.state().run_value("profile_local").as_deref() == Some("1");
+    if !chosen.is_empty() {
+        let local_mark = if is_local { " (local)" } else { "" };
         let why = if source.is_empty() {
             run.state().run_value("file").unwrap_or_default()
         } else {
             source
         };
         if !why.is_empty() {
-            out.extend_from_slice(format!("Profile: {chosen} ({why})\n").as_bytes());
+            out.extend_from_slice(format!("Profile: {chosen}{local_mark} ({why})\n").as_bytes());
         } else {
-            out.extend_from_slice(format!("Profile: {chosen}\n").as_bytes());
+            out.extend_from_slice(format!("Profile: {chosen}{local_mark}\n").as_bytes());
         }
         let table = run.state().table_bytes();
         config::role_rows(&mut out, &table)?;

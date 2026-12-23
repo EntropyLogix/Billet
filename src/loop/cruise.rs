@@ -1183,40 +1183,15 @@ fn read_ended_run(
     .map(|_| ())
 }
 
-fn supervisor_profile_names(sup: Option<&crate::json::J>) -> Vec<String> {
-    sup.and_then(|s| s.get("profiles"))
-        .and_then(crate::json::J::fields)
-        .map(|items| items.iter().map(|(name, _)| name.clone()).collect())
-        .unwrap_or_default()
-}
-
-fn run_profile_names(root: &Path, file: Option<&config::LoopFile>) -> Vec<String> {
-    if let Some(file) = file {
-        return supervisor_profile_names(
-            file.value
-                .as_ref()
-                .and_then(|value| value.get("supervisor")),
-        );
+fn run_profile_names(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    files: Option<&config::LoopFiles>,
+) -> Vec<String> {
+    if let Some(files) = files {
+        return files.profile_names();
     }
-    let current = config::read_loop_file(root, "");
-    supervisor_profile_names(
-        current
-            .value
-            .as_ref()
-            .and_then(|value| value.get("supervisor")),
-    )
-}
-
-fn agent_denial(file_path: &[u8], problems: &[u8], loop_name: &[u8]) -> u8 {
-    let mut message = b"the loop file ".to_vec();
-    message.extend_from_slice(file_path);
-    message.extend_from_slice(b" is not valid:");
-    let mut lines: Vec<Vec<u8>> = text::lines(problems).map(|line| line.to_vec()).collect();
-    let mut next = b"Next: the person runs ".to_vec();
-    next.extend_from_slice(loop_name);
-    next.extend_from_slice(b" config, or corrects the file by hand");
-    lines.push(next);
-    deny(&message, &lines)
+    config::read_loop_files(root, blt_dir, "").profile_names()
 }
 
 struct RunDefaults {
@@ -1224,6 +1199,7 @@ struct RunDefaults {
     has_supervisor: bool,
     has_default: bool,
     profile: String,
+    profile_local: bool,
     why: String,
     table: String,
     rounds: String,
@@ -1231,7 +1207,8 @@ struct RunDefaults {
     run_rounds_set: bool,
     run_rounds: String,
     started: String,
-    file_text: String,
+    default_file: String,
+    default_sources: String,
 }
 
 fn run_defaults(
@@ -1240,21 +1217,30 @@ fn run_defaults(
     roles_table: &[u8],
 ) -> RunDefaults {
     let new_format = engine::setting_value(settings, "default_known") == "1";
+    let file_text = engine::setting_value(settings, "file");
     if new_format {
         let table = String::from_utf8_lossy(default_table).into_owned();
         let profile =
             session_state::decode_profile_name(&engine::setting_value(settings, "default_profile"));
+        let profile_local = engine::setting_value(settings, "default_profile_local") == "1";
         let why = engine::setting_value(settings, "default_why");
         let has_default = if settings.iter().any(|(key, _)| key == "default_set") {
             engine::setting_value(settings, "default_set") == "1"
         } else {
             !profile.is_empty() || !why.is_empty()
         };
+        let saved_default_file = engine::setting_value(settings, "default_file");
+        let default_file = if saved_default_file.is_empty() {
+            file_text
+        } else {
+            saved_default_file
+        };
         RunDefaults {
             new_format,
             has_supervisor: engine::setting_value(settings, "has_supervisor") == "1",
             has_default,
             profile,
+            profile_local,
             why,
             table,
             rounds: engine::setting_value(settings, "default_rounds"),
@@ -1262,7 +1248,8 @@ fn run_defaults(
             run_rounds_set: engine::setting_value(settings, "run_rounds_set") == "1",
             run_rounds: engine::setting_value(settings, "run_rounds"),
             started: engine::setting_value(settings, "started"),
-            file_text: engine::setting_value(settings, "file"),
+            default_file,
+            default_sources: engine::setting_value(settings, "default_sources"),
         }
     } else {
         let table = String::from_utf8_lossy(roles_table).into_owned();
@@ -1274,6 +1261,7 @@ fn run_defaults(
             has_supervisor: true,
             has_default: !profile.is_empty() || !why.is_empty(),
             profile,
+            profile_local: false,
             why,
             table,
             rounds: engine::setting_value(settings, "rounds"),
@@ -1281,7 +1269,8 @@ fn run_defaults(
             run_rounds_set: true,
             run_rounds: engine::setting_value(settings, "rounds"),
             started: engine::setting_value(settings, "started"),
-            file_text: engine::setting_value(settings, "file"),
+            default_file: file_text,
+            default_sources: String::new(),
         }
     }
 }
@@ -1462,7 +1451,7 @@ struct CommandContext<'a> {
 fn running_run(
     context: &CommandContext,
     options: &Options,
-    file: Option<&config::LoopFile>,
+    files: Option<&config::LoopFiles>,
     run_id: Option<String>,
     signal_mode: SignalMode,
     stop_signaled: &mut bool,
@@ -1472,10 +1461,9 @@ fn running_run(
     let paths = context.paths;
     let loop_name = context.loop_name;
     let optioned = options.profile.is_some() || !options.roles.is_empty();
-    let sup_option = file
-        .and_then(|file| file.value.as_ref())
-        .and_then(|value| value.get("supervisor"));
-    let named: &[(String, crate::json::J)] = sup_option.map(session::named_agents).unwrap_or(&[]);
+    let named: Vec<(String, crate::json::J, bool)> = files
+        .map(config::LoopFiles::merged_agents_with_source)
+        .unwrap_or_default();
     let mut seen: Vec<String> = Vec::new();
     let mut loaded: Vec<Issue> = Vec::new();
     for typed in &options.ids {
@@ -1526,9 +1514,22 @@ fn running_run(
     };
     let defaults = run_defaults(&settings, &default_table, &roles_table);
     engine::pause_at_gate("BLT_LOOP_TEST_ADD_SETTINGS_GATE");
-    let loop_path: Vec<u8> = file
-        .map(|file| file.path.clone())
-        .unwrap_or_else(|| defaults.file_text.as_bytes().to_vec());
+    let (local_path, global_path) = match files {
+        Some(files) => (files.local.path.clone(), files.global.path.clone()),
+        None => {
+            let local = if defaults.profile_local {
+                defaults.default_file.as_bytes().to_vec()
+            } else {
+                config::local_loop_file_path(root, blt_dir).1
+            };
+            let global = if defaults.profile_local {
+                config::loop_file_path().unwrap_or_default()
+            } else {
+                defaults.default_file.as_bytes().to_vec()
+            };
+            (local, global)
+        }
+    };
     let mut classified: Vec<Classified> = Vec::new();
     for issue in loaded {
         let id = issue.id.clone();
@@ -1581,7 +1582,7 @@ fn running_run(
                         if !run_still_live(paths, run_id.as_deref())? {
                             return Err(retry());
                         }
-                        let names = run_profile_names(root, file);
+                        let names = run_profile_names(root, blt_dir, files);
                         let message = format!(
                             "--profile: no default profile for the agent; profiles: {}",
                             names.join(", ")
@@ -1602,6 +1603,7 @@ fn running_run(
                     }
                 }
                 let mut profile_used = defaults.profile.clone();
+                let mut profile_local = defaults.profile_local;
                 let mut why = defaults.why.clone();
                 let mut base_table = defaults.table.clone();
                 let mut choice_profile = None;
@@ -1619,19 +1621,23 @@ fn running_run(
                     defaults.rounds.clone()
                 };
                 let mut sessions = defaults.sessions.clone();
+                let mut sources = config::RoleSources::decode(
+                    &defaults.default_sources,
+                    &base_table,
+                    defaults.profile_local,
+                );
                 let (table_bytes, roles_path) = if optioned {
+                    let Some(files) = files else {
+                        return Ok(dispose_usage(loop_name));
+                    };
+                    let mut roles_path = defaults.default_file.as_bytes().to_vec();
                     if let Some(name) = options.profile.as_deref() {
-                        let parts = sup_option.and_then(|sup| session::profile_parts(sup, name));
-                        let Some(parts) = parts else {
-                            let names = supervisor_profile_names(sup_option);
-                            let message = format!(
-                                "--profile: no profile named {}; profiles: {}",
-                                crate::json::J::Str(name.to_string()).tojson(),
-                                names.join(", ")
-                            );
-                            return Ok(deny(message.as_bytes(), &[]));
+                        let Some((parts, is_local)) = session::profile_parts_in(files, name) else {
+                            let (message, lines) = files.missing_profile_refusal(name, loop_name);
+                            return Ok(deny(&message, &lines));
                         };
                         base_table = parts.table.clone();
+                        sources = parts.sources.clone();
                         limit = if defaults.new_format && defaults.run_rounds_set {
                             defaults.run_rounds.clone()
                         } else if !defaults.new_format {
@@ -1641,19 +1647,23 @@ fn running_run(
                         };
                         sessions = parts.sessions.clone().unwrap_or_default();
                         profile_used = name.to_string();
+                        profile_local = is_local;
+                        roles_path = files.profile_file_path(is_local).to_vec();
                         why = "--profile".to_string();
-                        if !defaults.has_default || defaults.profile != name {
+                        if !defaults.has_default
+                            || defaults.profile != name
+                            || defaults.profile_local != is_local
+                        {
                             choice_profile = Some(name.to_string());
                         }
                     }
-                    let Some(file) = file else {
-                        return Ok(dispose_usage(loop_name));
-                    };
+                    let no_agents_message = files.no_agents_message();
                     let table = match session::resolve_role_options(
                         &base_table,
+                        &mut sources,
                         &options.roles,
-                        named,
-                        &file.path,
+                        &named,
+                        &no_agents_message,
                         loop_name,
                     ) {
                         Ok(table) => table,
@@ -1669,21 +1679,33 @@ fn running_run(
                     );
                     let table_bytes = session::append_choice(table.as_bytes(), &choice);
                     let agents = session::table_agents(&table);
-                    let problems = config::agent_problems(&agents, &issue.root);
-                    if !problems.is_empty() {
-                        return Ok(agent_denial(&file.path, &problems, loop_name));
+                    if let Some((message, lines)) = config::agent_problems_refusal(
+                        &agents,
+                        &sources,
+                        &local_path,
+                        &global_path,
+                        &issue.root,
+                        loop_name,
+                    ) {
+                        return Ok(deny(&message, &lines));
                     }
-                    (table_bytes, file.path.clone())
+                    (table_bytes, roles_path)
                 } else {
                     let table = session::build_table(&session::table_map(&base_table));
                     let choice = session::Choice::default();
                     let table_bytes = session::append_choice(table.as_bytes(), &choice);
                     let agents = session::table_agents(&table);
-                    let problems = config::agent_problems(&agents, &issue.root);
-                    if !problems.is_empty() {
-                        return Ok(agent_denial(&loop_path, &problems, loop_name));
+                    if let Some((message, lines)) = config::agent_problems_refusal(
+                        &agents,
+                        &sources,
+                        &local_path,
+                        &global_path,
+                        &issue.root,
+                        loop_name,
+                    ) {
+                        return Ok(deny(&message, &lines));
                     }
-                    (table_bytes, loop_path.clone())
+                    (table_bytes, defaults.default_file.as_bytes().to_vec())
                 };
                 let mut add_settings = Vec::new();
                 session_state::put_setting(&mut add_settings, "state", "running");
@@ -1691,6 +1713,12 @@ fn running_run(
                 session_state::put_setting(&mut add_settings, "engine", "1");
                 session_state::put_setting(&mut add_settings, "profile", &profile_used);
                 session_state::put_setting(&mut add_settings, "why", &why);
+                if profile_local {
+                    session_state::put_setting(&mut add_settings, "profile_local", "1");
+                }
+                if let Some(encoded) = sources.encode(profile_local) {
+                    session_state::put_setting(&mut add_settings, "sources", &encoded);
+                }
                 session_state::put_setting(
                     &mut add_settings,
                     "file",
@@ -1722,57 +1750,80 @@ fn running_run(
             Classified::Change(fresh) => {
                 let id = fresh.id.clone();
                 let state = SessionState::new(&fresh);
-                let (base_table, choice_seed, sessions_update, profile_changed, old_map) =
-                    if let Some(name) = options.profile.as_deref() {
-                        let parts = sup_option.and_then(|sup| session::profile_parts(sup, name));
-                        let Some(parts) = parts else {
-                            let names = supervisor_profile_names(sup_option);
-                            let message = format!(
-                                "--profile: no profile named {}; profiles: {}",
-                                crate::json::J::Str(name.to_string()).tojson(),
-                                names.join(", ")
-                            );
-                            return Ok(deny(message.as_bytes(), &[]));
-                        };
-                        let current_bytes = state.roles_bytes().unwrap_or_default();
-                        let old_map = session::table_map(&String::from_utf8_lossy(&current_bytes));
-                        let own_profile = if defaults.has_default && defaults.profile == name {
-                            None
-                        } else {
-                            Some(name.to_string())
-                        };
-                        (
-                            parts.table.clone(),
-                            session::Choice {
-                                profile: own_profile,
-                                roles: Vec::new(),
-                            },
-                            Some(parts.sessions.clone().unwrap_or_default()),
-                            true,
-                            old_map,
-                        )
-                    } else {
-                        let current_bytes = match state.roles_bytes() {
-                            Ok(bytes) => bytes,
-                            Err(_) => return Ok(roles_denial(&id)),
-                        };
-                        if !session::valid_role_table(&current_bytes) {
-                            return Ok(roles_denial(&id));
-                        }
-                        let current_text = String::from_utf8_lossy(&current_bytes).into_owned();
-                        let old_map = session::table_map(&current_text);
-                        let current_table = session::build_table(&old_map);
-                        let current_choice = session::choice_from_bytes(&current_bytes);
-                        (current_table, current_choice, None, false, old_map)
-                    };
-                let Some(file) = file else {
+                let Some(files) = files else {
                     return Ok(dispose_usage(loop_name));
                 };
+                let (
+                    base_table,
+                    mut sources,
+                    choice_seed,
+                    sessions_update,
+                    profile_changed,
+                    profile_local_update,
+                    old_map,
+                ) = if let Some(name) = options.profile.as_deref() {
+                    let Some((parts, is_local)) = session::profile_parts_in(files, name) else {
+                        let (message, lines) = files.missing_profile_refusal(name, loop_name);
+                        return Ok(deny(&message, &lines));
+                    };
+                    let current_bytes = state.roles_bytes().unwrap_or_default();
+                    let old_map = session::table_map(&String::from_utf8_lossy(&current_bytes));
+                    let own_profile = if defaults.has_default
+                        && defaults.profile == name
+                        && defaults.profile_local == is_local
+                    {
+                        None
+                    } else {
+                        Some(name.to_string())
+                    };
+                    (
+                        parts.table.clone(),
+                        parts.sources.clone(),
+                        session::Choice {
+                            profile: own_profile,
+                            roles: Vec::new(),
+                        },
+                        Some(parts.sessions.clone().unwrap_or_default()),
+                        true,
+                        Some(is_local),
+                        old_map,
+                    )
+                } else {
+                    let current_bytes = match state.roles_bytes() {
+                        Ok(bytes) => bytes,
+                        Err(_) => return Ok(roles_denial(&id)),
+                    };
+                    if !session::valid_role_table(&current_bytes) {
+                        return Ok(roles_denial(&id));
+                    }
+                    let current_text = String::from_utf8_lossy(&current_bytes).into_owned();
+                    let old_map = session::table_map(&current_text);
+                    let current_table = session::build_table(&old_map);
+                    let current_local = state.run_value("profile_local").as_deref() == Some("1");
+                    let current_sources = state.run_value("sources").unwrap_or_default();
+                    let sources = config::RoleSources::decode(
+                        &current_sources,
+                        &current_table,
+                        current_local,
+                    );
+                    let current_choice = session::choice_from_bytes(&current_bytes);
+                    (
+                        current_table,
+                        sources,
+                        current_choice,
+                        None,
+                        false,
+                        None,
+                        old_map,
+                    )
+                };
+                let no_agents_message = files.no_agents_message();
                 let table_rows = match session::resolve_role_options(
                     &base_table,
+                    &mut sources,
                     &options.roles,
-                    named,
-                    &file.path,
+                    &named,
+                    &no_agents_message,
                     loop_name,
                 ) {
                     Ok(table) => table,
@@ -1798,22 +1849,46 @@ fn running_run(
                 };
                 let table_bytes = session::append_choice(table_rows.as_bytes(), &choice);
                 let agents = session::table_agents(&table_rows);
-                let problems = config::agent_problems(&agents, &fresh.root);
-                if !problems.is_empty() {
-                    return Ok(agent_denial(&file.path, &problems, loop_name));
+                if let Some((message, lines)) = config::agent_problems_refusal(
+                    &agents,
+                    &sources,
+                    &local_path,
+                    &global_path,
+                    &fresh.root,
+                    loop_name,
+                ) {
+                    return Ok(deny(&message, &lines));
                 }
                 let changed = changed_line(&state, &fresh, &id)?;
                 let stop_bytes = engine::refreshed_preparation_stop_bytes(&state, &table_bytes)?;
                 let mut settings = state.settings();
+                let effective_local = profile_local_update
+                    .unwrap_or_else(|| state.run_value("profile_local").as_deref() == Some("1"));
                 if let Some(name) = options.profile.as_deref() {
+                    let file_path = files.profile_file_path(effective_local);
                     session_state::put_setting(&mut settings, "profile", name);
                     session_state::put_setting(&mut settings, "why", "--profile");
+                    session_state::put_setting(
+                        &mut settings,
+                        "profile_local",
+                        if effective_local { "1" } else { "" },
+                    );
+                    session_state::put_setting(
+                        &mut settings,
+                        "file",
+                        &String::from_utf8_lossy(file_path),
+                    );
                     session_state::put_setting(
                         &mut settings,
                         "sessions",
                         sessions_update.as_deref().unwrap_or(""),
                     );
                 }
+                session_state::put_setting(
+                    &mut settings,
+                    "sources",
+                    sources.encode(effective_local).as_deref().unwrap_or(""),
+                );
                 let combined = session_state::build_combined(&table_bytes, &settings);
                 let engine_bytes = if profile_changed {
                     let (bytes, _) = engine::cleared_waits(&state, true, &[]);
@@ -2034,65 +2109,42 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let signal_mode = config::read_loop_file(&root, "").signal_mode();
     let paths = engine::CruisePaths::new(&root);
     let mut stop_signaled = false;
-    let mut early_file: Option<config::LoopFile> = None;
+    let mut early_file: Option<config::LoopFiles> = None;
     if optioned {
-        let file = config::read_loop_file(&root, options.profile.as_deref().unwrap_or(""));
-        if !file.problems.is_empty() {
-            let mut message = b"the loop file ".to_vec();
-            message.extend_from_slice(&file.path);
-            message.extend_from_slice(b" is not valid:");
-            let mut lines: Vec<Vec<u8>> = text::lines(&file.problems)
-                .map(|line| line.to_vec())
-                .collect();
-            let mut next = b"Next: the person runs ".to_vec();
-            next.extend_from_slice(&loop_name);
-            next.extend_from_slice(b" config, or corrects the file by hand");
-            lines.push(next);
+        let files = config::read_loop_files(
+            &root,
+            blt_dir.as_deref(),
+            options.profile.as_deref().unwrap_or(""),
+        );
+        if let Some((message, lines)) = files.problems_refusal(&loop_name) {
             return Ok(deny(&message, &lines));
         }
         if let Some(name) = options.profile.as_deref() {
-            let sup = file
-                .value
-                .as_ref()
-                .and_then(|value| value.get("supervisor"));
-            if sup.is_none() {
-                let mut message = b"--profile needs the loop file ".to_vec();
-                message.extend_from_slice(&file.path);
-                if !file.present {
-                    message.extend_from_slice(b", and it does not exist.");
-                } else {
-                    message.extend_from_slice(b"; it has no \"supervisor\" key.");
-                }
-                let mut next = b"Next: the person runs ".to_vec();
-                next.extend_from_slice(&loop_name);
-                next.extend_from_slice(b" config");
-                return Ok(deny(&message, &[next]));
+            if !files.has_supervisor() {
+                let (message, lines) = files.no_supervisor_for_profile(&loop_name);
+                return Ok(deny(&message, &lines));
             }
-            let exists = sup
-                .and_then(|s| s.get("profiles"))
-                .is_some_and(|profiles| profiles.has(name));
-            if !exists {
-                let names = supervisor_profile_names(sup);
-                let message = format!(
-                    "--profile: no profile named {}; profiles: {}",
-                    crate::json::J::Str(name.to_string()).tojson(),
-                    names.join(", ")
-                );
-                return Ok(deny(message.as_bytes(), &[]));
+            if files.find_profile(name).is_none() {
+                let (message, lines) = files.missing_profile_refusal(name, &loop_name);
+                return Ok(deny(&message, &lines));
             }
         }
-        let sup = file
-            .value
-            .as_ref()
-            .and_then(|value| value.get("supervisor"));
-        let named: &[(String, crate::json::J)] = sup.map(session::named_agents).unwrap_or(&[]);
+        let named = files.merged_agents_with_source();
+        let no_agents_message = files.no_agents_message();
+        let mut ignored_sources = config::RoleSources::default();
         if !options.roles.is_empty()
-            && let Err((message, lines)) =
-                session::resolve_role_options("", &options.roles, named, &file.path, &loop_name)
+            && let Err((message, lines)) = session::resolve_role_options(
+                "",
+                &mut ignored_sources,
+                &options.roles,
+                &named,
+                &no_agents_message,
+                &loop_name,
+            )
         {
             return Ok(deny(&message, &lines));
         }
-        early_file = Some(file);
+        early_file = Some(files);
     }
     let context = CommandContext {
         root: &root,
@@ -2125,7 +2177,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
 fn attempt(
     options: &Options,
     context: &CommandContext,
-    early_file: Option<&config::LoopFile>,
+    early_file: Option<&config::LoopFiles>,
     signal_mode: SignalMode,
     stop_signaled: &mut bool,
 ) -> io::Result<u8> {
@@ -2206,23 +2258,13 @@ fn attempt(
         return Ok(deny(&message, &[project.problems.clone(), next]));
     }
     let loaded;
-    let file: &config::LoopFile = if let Some(file) = early_file {
-        file
+    let files: &config::LoopFiles = if let Some(files) = early_file {
+        files
     } else {
-        loaded = config::read_loop_file(root, options.profile.as_deref().unwrap_or(""));
+        loaded = config::read_loop_files(root, blt_dir, options.profile.as_deref().unwrap_or(""));
         &loaded
     };
-    if !file.problems.is_empty() {
-        let mut message = b"the loop file ".to_vec();
-        message.extend_from_slice(&file.path);
-        message.extend_from_slice(b" is not valid:");
-        let mut lines: Vec<Vec<u8>> = text::lines(&file.problems)
-            .map(|line| line.to_vec())
-            .collect();
-        let mut next = b"Next: the person runs ".to_vec();
-        next.extend_from_slice(loop_name);
-        next.extend_from_slice(b" config, or corrects the file by hand");
-        lines.push(next);
+    if let Some((message, lines)) = files.problems_refusal(loop_name) {
         return Ok(deny(&message, &lines));
     }
     engine::pause_at_gate("BLT_LOOP_TEST_FRESH_ISSUE_GATE");
@@ -2282,7 +2324,7 @@ fn attempt(
     let first_run = Run::from_issue(to_add[0].clone(), self_path);
     let roles = match session::choose_roles(
         &first_run,
-        file,
+        files,
         chosen_profile.as_deref(),
         &options.roles,
         b"Next: install what is missing, then run this command again",
@@ -2315,19 +2357,15 @@ fn attempt(
     } else {
         "default".to_string()
     };
-    let sup = file
-        .value
-        .as_ref()
-        .and_then(|value| value.get("supervisor"));
+    let has_supervisor = files.has_supervisor();
     let starter_agent = session::own_agent();
-    let default_resolved =
-        sup.and_then(|sup| session::default_in_supervisor(sup, root, &starter_agent));
+    let default_resolved = files.resolve_default(&starter_agent);
     let default_parts = default_resolved
         .as_ref()
-        .and_then(|(name, _)| sup.and_then(|sup| session::profile_parts(sup, name)));
-    let default_table = if let Some(parts) = &default_parts {
+        .and_then(|(name, _, _)| session::profile_parts_in(files, name));
+    let default_table = if let Some((parts, _)) = &default_parts {
         session::build_table(&session::table_map(&parts.table))
-    } else if sup.is_none() {
+    } else if !has_supervisor {
         session::build_table(&session::table_map(&String::from_utf8_lossy(&roles.table)))
     } else {
         String::new()
@@ -2346,22 +2384,34 @@ fn attempt(
         .collect();
     let default_profile = default_resolved
         .as_ref()
-        .map(|(name, _)| name.clone())
+        .map(|(name, _, _)| name.clone())
         .unwrap_or_default();
     let default_why = default_resolved
         .as_ref()
-        .map(|(_, why)| why.clone())
+        .map(|(_, why, _)| why.clone())
         .unwrap_or_default();
+    let default_profile_local = default_resolved
+        .as_ref()
+        .is_some_and(|(_, _, is_local)| *is_local);
     let default_present = default_resolved.is_some();
     let default_rounds = default_parts
         .as_ref()
-        .and_then(|parts| parts.rounds.clone())
+        .and_then(|(parts, _)| parts.rounds.clone())
         .unwrap_or_default();
     let default_sessions = default_parts
         .as_ref()
-        .and_then(|parts| parts.sessions.clone())
+        .and_then(|(parts, _)| parts.sessions.clone())
         .unwrap_or_default();
-    let settings = vec![
+    let default_file = if default_present {
+        String::from_utf8_lossy(files.profile_file_path(default_profile_local)).into_owned()
+    } else {
+        String::new()
+    };
+    let default_sources = default_parts
+        .as_ref()
+        .and_then(|(parts, _)| parts.sources.encode(default_profile_local))
+        .unwrap_or_default();
+    let mut settings = vec![
         ("started".to_string(), started.clone()),
         (
             "profile".to_string(),
@@ -2396,7 +2446,7 @@ fn attempt(
         ("default_sessions".to_string(), default_sessions),
         (
             "has_supervisor".to_string(),
-            if sup.is_some() { "1" } else { "0" }.to_string(),
+            if has_supervisor { "1" } else { "0" }.to_string(),
         ),
         ("agent".to_string(), starter_agent),
         (
@@ -2408,6 +2458,15 @@ fn attempt(
             if options.rounds.is_some() { "1" } else { "0" }.to_string(),
         ),
     ];
+    if default_profile_local {
+        settings.push(("default_profile_local".to_string(), "1".to_string()));
+    }
+    if !default_file.is_empty() {
+        settings.push(("default_file".to_string(), default_file));
+    }
+    if !default_sources.is_empty() {
+        settings.push(("default_sources".to_string(), default_sources));
+    }
     let mut lock_order: Vec<&Issue> = to_add.iter().collect();
     lock_order.sort_by(|a, b| a.id.cmp(&b.id));
     let mut locks: Vec<engine::IssueLock> = Vec::new();
@@ -2538,14 +2597,21 @@ fn attempt(
         )
         .as_bytes(),
     );
-    if sup.is_some() {
+    if has_supervisor {
         if default_present {
+            let local_mark = if default_profile_local {
+                " (local)"
+            } else {
+                ""
+            };
             let why = if default_why.is_empty() {
                 String::new()
             } else {
                 format!(" ({default_why})")
             };
-            header.extend_from_slice(format!("Profile: {default_profile}{why}\n").as_bytes());
+            header.extend_from_slice(
+                format!("Profile: {default_profile}{local_mark}{why}\n").as_bytes(),
+            );
         } else {
             header.extend_from_slice(b"Profile: no default; an added issue needs --profile\n");
         }

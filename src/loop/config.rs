@@ -163,6 +163,11 @@ pub struct LoopFile {
     pub raw: Option<J>,
 }
 
+pub struct LoopFiles {
+    pub global: LoopFile,
+    pub local: LoopFile,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SharedNotes {
     Missing,
@@ -173,6 +178,20 @@ pub enum SharedNotes {
 impl LoopFile {
     pub fn fs_path(&self, root: &Path) -> Option<PathBuf> {
         (!self.path.is_empty()).then(|| root.join(os_from_bytes(&self.path)))
+    }
+}
+
+pub fn local_loop_file_path(root: &Path, blt_dir: Option<&[u8]>) -> (PathBuf, Vec<u8>) {
+    match blt_dir {
+        Some(dir) if !dir.is_empty() => {
+            let mut file = dir.to_vec();
+            file.extend_from_slice(b"/loop.json");
+            (PathBuf::from(os_from_bytes(&file)), file)
+        }
+        _ => (
+            root.join(".blt").join("loop.json"),
+            b".blt/loop.json".to_vec(),
+        ),
     }
 }
 
@@ -276,10 +295,16 @@ pub(crate) fn valid_agent_name(name: &str) -> bool {
         })
 }
 
-fn entry_item(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
+fn entry_item(
+    p: &str,
+    value: &J,
+    named: &[(String, J)],
+    skip_missing: bool,
+    out: &mut Vec<String>,
+) {
     match value {
         J::Str(name) => {
-            if named.iter().any(|(known, _)| known == name) {
+            if skip_missing || named.iter().any(|(known, _)| known == name) {
                 return;
             }
             if named.is_empty() {
@@ -300,21 +325,21 @@ fn entry_item(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) 
     }
 }
 
-fn entry(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
+fn entry(p: &str, value: &J, named: &[(String, J)], skip_missing: bool, out: &mut Vec<String>) {
     match value {
         J::Arr(items) => {
             if items.is_empty() {
                 out.push(format!("{p}: empty list; give at least one role entry"));
             }
             for (i, item) in items.iter().enumerate() {
-                entry_item(&format!("{p}[{i}]"), item, named, out);
+                entry_item(&format!("{p}[{i}]"), item, named, skip_missing, out);
             }
         }
-        _ => entry_item(p, value, named, out),
+        _ => entry_item(p, value, named, skip_missing, out),
     }
 }
 
-fn audit(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
+fn audit(p: &str, value: &J, named: &[(String, J)], skip_missing: bool, out: &mut Vec<String>) {
     let Some(fields) = value.fields() else {
         out.push(format!("{p}: not a JSON object"));
         return;
@@ -325,14 +350,14 @@ fn audit(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
         }
     }
     match value.get("lead") {
-        Some(lead) => entry(&format!("{p}.lead"), lead, named, out),
+        Some(lead) => entry(&format!("{p}.lead"), lead, named, skip_missing, out),
         None => out.push(format!("{p}: no \"lead\" key")),
     }
     match value.get("extra") {
         None => out.push(format!("{p}: no \"extra\" key")),
         Some(J::Arr(items)) => {
             for (i, item) in items.iter().enumerate() {
-                entry(&format!("{p}.extra[{i}]"), item, named, out);
+                entry(&format!("{p}.extra[{i}]"), item, named, skip_missing, out);
             }
         }
         Some(_) => out.push(format!("{p}.extra: not a JSON array")),
@@ -345,7 +370,7 @@ fn whole(value: &J, max: f64) -> bool {
         .is_some_and(|n| !(n < 1.0 || n != n.floor() || n > max))
 }
 
-fn profile(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
+fn profile(p: &str, value: &J, named: &[(String, J)], skip_missing: bool, out: &mut Vec<String>) {
     let Some(fields) = value.fields() else {
         out.push(format!("{p}: not a JSON object"));
         return;
@@ -409,25 +434,78 @@ fn profile(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
     }
     for role in ["designer", "architect", "dev", "gate", "closer"] {
         if let Some(item) = value.get(role) {
-            entry(&format!("{p}.{role}"), item, named, out);
+            entry(&format!("{p}.{role}"), item, named, skip_missing, out);
         }
     }
     if let Some(item) = value.get("audit") {
-        audit(&format!("{p}.audit"), item, named, out);
+        audit(&format!("{p}.audit"), item, named, skip_missing, out);
     }
 }
 
-fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
+fn merge_entries_with_source(local: Option<&J>, global: Option<&J>) -> Vec<(String, J, bool)> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (source, is_local) in [(local, true), (global, false)] {
+        if let Some(entries) = source.and_then(J::fields) {
+            for (name, item) in entries {
+                if seen.insert(name.clone()) {
+                    out.push((name.clone(), item.clone(), is_local));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn supervisor_missing_chosen(s: &J, chosen: &str) -> Option<String> {
+    let profiles = s.get("profiles")?;
+    if profiles.fields().is_none() || profiles.has(chosen) {
+        return None;
+    }
+    let names: Vec<String> = profiles
+        .fields()
+        .map(|items| items.iter().map(|(name, _)| name.clone()).collect())
+        .unwrap_or_default();
+    let list = if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    };
+    Some(format!(
+        "--profile: no profile named {}; profiles: {list}",
+        tojson(chosen)
+    ))
+}
+
+fn check_supervisor(
+    s: &J,
+    fallback_sup: Option<&J>,
+    local: bool,
+    skip_missing_profiles: bool,
+    skip_missing_agents: bool,
+    chosen: &str,
+    out: &mut Vec<String>,
+) {
     let Some(fields) = s.fields() else {
         out.push("supervisor: not a JSON object".into());
         return;
     };
     for (key, _) in fields {
-        if key != "default" && key != "profiles" && key != "agents" && key != "projects" {
+        if key != "default" && key != "profiles" && key != "agents" {
             out.push(format!("supervisor: unknown key {}", tojson(key)));
         }
     }
-    let named: &[(String, J)] = s.get("agents").and_then(J::fields).unwrap_or(&[]);
+    let merged_named: Vec<(String, J)> = if local {
+        merge_entries_with_source(s.get("agents"), fallback_sup.and_then(|g| g.get("agents")))
+            .into_iter()
+            .map(|(name, item, _)| (name, item))
+            .collect()
+    } else {
+        s.get("agents")
+            .and_then(J::fields)
+            .map(|items| items.to_vec())
+            .unwrap_or_default()
+    };
     if let Some(agents) = s.get("agents") {
         match agents.fields() {
             None => out.push("supervisor.agents: not a JSON object".into()),
@@ -447,7 +525,11 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
     let profiles = s.get("profiles");
     let profile_object = profiles.and_then(J::fields);
     match profiles {
-        None => out.push("supervisor: no \"profiles\" key".into()),
+        None => {
+            if !local {
+                out.push("supervisor: no \"profiles\" key".into());
+            }
+        }
         Some(_) if profile_object.is_none() => {
             out.push("supervisor.profiles: not a JSON object".into())
         }
@@ -456,15 +538,39 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         }
         Some(_) => {
             for (name, item) in profile_object.unwrap_or_default() {
-                profile(&format!("supervisor.profiles.{name}"), item, named, out);
+                profile(
+                    &format!("supervisor.profiles.{name}"),
+                    item,
+                    &merged_named,
+                    local && skip_missing_agents,
+                    out,
+                );
             }
         }
     }
-    let missing = |name: &str| profiles.is_some_and(|p| p.fields().is_some() && !p.has(name));
-    let missing_project =
-        |name: &str| !profiles.is_some_and(|p| p.fields().is_some() && p.has(name));
+    let has_profile = |name: &str| {
+        let in_self = profiles.is_some_and(|p| p.fields().is_some() && p.has(name));
+        let in_fallback = local
+            && fallback_sup
+                .and_then(|g| g.get("profiles"))
+                .is_some_and(|p| p.fields().is_some() && p.has(name));
+        in_self || in_fallback
+    };
+    let missing = |name: &str| {
+        if local {
+            !skip_missing_profiles
+                && profiles.is_none_or(|p| p.fields().is_some())
+                && !has_profile(name)
+        } else {
+            profiles.is_some_and(|p| p.fields().is_some() && !p.has(name))
+        }
+    };
     match s.get("default") {
-        None => out.push("supervisor: no \"default\" key".into()),
+        None => {
+            if !local {
+                out.push("supervisor: no \"default\" key".into());
+            }
+        }
         Some(J::Str(name)) => {
             if missing(name) {
                 out.push(format!(
@@ -500,41 +606,45 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         }
         Some(_) => out.push("supervisor.default: not a text or a JSON object".into()),
     }
-    if let Some(projects) = s.get("projects") {
-        match projects.fields() {
-            None => out.push("supervisor.projects: not a JSON object".into()),
-            Some(entries) => {
-                for (root, name) in entries {
-                    if name.str().is_none() {
-                        out.push(format!("supervisor.projects.{root}: not a text"));
-                    } else if let Some(name) = name.str()
-                        && missing_project(name)
-                    {
-                        out.push(format!(
-                            "supervisor.projects.{root}: no profile named {}",
-                            tojson(name)
-                        ));
-                    }
-                }
-            }
+    if !chosen.is_empty()
+        && let Some(line) = supervisor_missing_chosen(s, chosen)
+    {
+        out.push(line);
+    }
+}
+
+fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
+    check_supervisor(s, None, false, false, false, chosen, out);
+}
+
+pub fn local_loop_problems(
+    value: &J,
+    global_sup: Option<&J>,
+    skip_missing_profiles: bool,
+    skip_missing_agents: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(fields) = value.fields() else {
+        out.push("the file is not a JSON object".into());
+        return out;
+    };
+    for (key, _) in fields {
+        if key != "supervisor" {
+            out.push(format!("unknown key {}", tojson(key)));
         }
     }
-    if !chosen.is_empty() && missing(chosen) {
-        let names: Vec<String> = s
-            .get("profiles")
-            .and_then(J::fields)
-            .map(|items| items.iter().map(|(name, _)| name.clone()).collect())
-            .unwrap_or_default();
-        let list = if names.is_empty() {
-            "none".to_string()
-        } else {
-            names.join(", ")
-        };
-        out.push(format!(
-            "--profile: no profile named {}; profiles: {list}",
-            tojson(chosen)
-        ));
+    if let Some(s) = value.get("supervisor") {
+        check_supervisor(
+            s,
+            global_sup,
+            true,
+            skip_missing_profiles,
+            skip_missing_agents,
+            "",
+            &mut out,
+        );
     }
+    out
 }
 
 pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
@@ -657,22 +767,23 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
     out
 }
 
-pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
+fn read_json_loop_file(
+    fs_path: &Path,
+    path: Vec<u8>,
+    check: impl FnOnce(&J) -> Vec<String>,
+) -> LoopFile {
     let mut file = LoopFile {
-        path: loop_file_path().unwrap_or_default(),
+        path,
         present: false,
         problems: Vec::new(),
         value: None,
         raw: None,
     };
-    let Some(fs_path) = file.fs_path(root) else {
-        return file;
-    };
-    if !fs::metadata(&fs_path).is_ok_and(|meta| meta.is_file()) {
+    if !fs::metadata(fs_path).is_ok_and(|meta| meta.is_file()) {
         return file;
     }
     file.present = true;
-    let Some(mut values) = fs::read(&fs_path)
+    let Some(mut values) = fs::read(fs_path)
         .ok()
         .and_then(|bytes| json::stream(&bytes))
     else {
@@ -684,7 +795,7 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
         return file;
     }
     let value = values.remove(0);
-    let problems = loop_problems(&value, chosen);
+    let problems = check(&value);
     file.raw = Some(value.clone());
     if !problems.is_empty() {
         file.problems = lines_with(&problems.join("\n"), |line| format!("- {line}"));
@@ -692,6 +803,284 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
     }
     file.value = Some(value);
     file
+}
+
+fn global_missing_skips(global: &LoopFile) -> (bool, bool) {
+    if !global.present {
+        return (false, false);
+    }
+    let Some(raw) = global.raw.as_ref().filter(|v| v.fields().is_some()) else {
+        return (true, true);
+    };
+    let Some(sup) = raw.get("supervisor") else {
+        return (false, false);
+    };
+    if sup.fields().is_none() {
+        return (true, true);
+    }
+    let skip_profiles = sup.get("profiles").is_some_and(|p| p.fields().is_none());
+    let skip_agents = sup.get("agents").is_some_and(|a| a.fields().is_none());
+    (skip_profiles, skip_agents)
+}
+
+pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
+    let path = loop_file_path().unwrap_or_default();
+    let empty = LoopFile {
+        path: path.clone(),
+        present: false,
+        problems: Vec::new(),
+        value: None,
+        raw: None,
+    };
+    let Some(fs_path) = empty.fs_path(root) else {
+        return empty;
+    };
+    read_json_loop_file(&fs_path, path, |value| loop_problems(value, chosen))
+}
+
+pub fn read_local_loop_file(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    global_sup: Option<&J>,
+    skip_missing_profiles: bool,
+    skip_missing_agents: bool,
+) -> LoopFile {
+    let (fs_path, shown) = local_loop_file_path(root, blt_dir);
+    read_json_loop_file(&fs_path, shown, |value| {
+        local_loop_problems(
+            value,
+            global_sup,
+            skip_missing_profiles,
+            skip_missing_agents,
+        )
+    })
+}
+
+pub fn read_loop_files(root: &Path, blt_dir: Option<&[u8]>, chosen: &str) -> LoopFiles {
+    let mut global = read_loop_file(root, "");
+    let global_sup = global
+        .value
+        .as_ref()
+        .or(global.raw.as_ref())
+        .and_then(|value| value.get("supervisor"));
+    let (skip_missing_profiles, skip_missing_agents) = global_missing_skips(&global);
+    let local = read_local_loop_file(
+        root,
+        blt_dir,
+        global_sup,
+        skip_missing_profiles,
+        skip_missing_agents,
+    );
+    if !chosen.is_empty()
+        && !local.present
+        && !global.problems.is_empty()
+        && let Some(line) = global
+            .raw
+            .as_ref()
+            .and_then(|value| value.get("supervisor"))
+            .and_then(|sup| supervisor_missing_chosen(sup, chosen))
+    {
+        global.problems.push(b'\n');
+        global.problems.extend_from_slice(b"- ");
+        global.problems.extend_from_slice(line.as_bytes());
+    }
+    LoopFiles { global, local }
+}
+
+impl LoopFiles {
+    pub fn global_sup(&self) -> Option<&J> {
+        self.global.value.as_ref()?.get("supervisor")
+    }
+
+    pub fn local_sup(&self) -> Option<&J> {
+        self.local.value.as_ref()?.get("supervisor")
+    }
+
+    pub fn any_present(&self) -> bool {
+        self.global.present || self.local.present
+    }
+
+    pub fn has_supervisor(&self) -> bool {
+        self.local_sup().is_some() || self.global_sup().is_some()
+    }
+
+    pub fn merged_agents_with_source(&self) -> Vec<(String, J, bool)> {
+        merge_entries_with_source(
+            self.local_sup().and_then(|s| s.get("agents")),
+            self.global_sup().and_then(|s| s.get("agents")),
+        )
+    }
+
+    pub fn merged_profiles_with_source(&self) -> Vec<(String, J, bool)> {
+        merge_entries_with_source(
+            self.local_sup().and_then(|s| s.get("profiles")),
+            self.global_sup().and_then(|s| s.get("profiles")),
+        )
+    }
+
+    pub fn profile_names(&self) -> Vec<String> {
+        self.merged_profiles_with_source()
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect()
+    }
+
+    pub fn find_profile(&self, name: &str) -> Option<(&J, bool)> {
+        if let Some(item) = self
+            .local_sup()
+            .and_then(|s| s.get("profiles"))
+            .and_then(|p| p.get(name))
+        {
+            return Some((item, true));
+        }
+        self.global_sup()
+            .and_then(|s| s.get("profiles"))
+            .and_then(|p| p.get(name))
+            .map(|item| (item, false))
+    }
+
+    pub fn resolve_default(&self, agent: &str) -> Option<(String, String, bool)> {
+        if let Some(local_sup) = self.local_sup()
+            && let Some((name, why)) = crate::session::default_in_supervisor(local_sup, agent)
+        {
+            let why = match why.strip_prefix("default ") {
+                Some(rest) => format!("default (local) {rest}"),
+                None => "default (local)".to_string(),
+            };
+            let is_local = self.find_profile(&name).is_some_and(|(_, local)| local);
+            return Some((name, why, is_local));
+        }
+        if let Some(global_sup) = self.global_sup()
+            && let Some((name, why)) = crate::session::default_in_supervisor(global_sup, agent)
+        {
+            let is_local = self.find_profile(&name).is_some_and(|(_, local)| local);
+            return Some((name, why, is_local));
+        }
+        None
+    }
+
+    pub fn profile_file_path(&self, is_local: bool) -> &[u8] {
+        if is_local {
+            &self.local.path
+        } else {
+            &self.global.path
+        }
+    }
+
+    pub fn problems_refusal(&self, loop_name: &[u8]) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+        format_invalid_files(
+            &self.local.path,
+            &self.local.problems,
+            &self.global.path,
+            &self.global.problems,
+            loop_name,
+        )
+    }
+
+    pub fn no_default_message(&self, who: &str) -> String {
+        let local_path = String::from_utf8_lossy(&self.local.path);
+        let global_path = String::from_utf8_lossy(&self.global.path);
+        if self.local.present && self.global.present {
+            format!(
+                "the loop files {local_path} and {global_path} have no default profile for {who}: \"supervisor.default\" has no entry for it and no \"*\" entry."
+            )
+        } else if self.local.present {
+            format!(
+                "the loop file {local_path} has no default profile for {who}: \"supervisor.default\" has no entry for it and no \"*\" entry."
+            )
+        } else {
+            format!(
+                "the loop file {global_path} has no default profile for {who}: \"supervisor.default\" has no entry for it and no \"*\" entry."
+            )
+        }
+    }
+
+    pub fn no_supervisor_for_profile(&self, loop_name: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let mut next = b"Next: the person runs ".to_vec();
+        next.extend_from_slice(loop_name);
+        next.extend_from_slice(b" config");
+        let message = if self.local.present && self.global.present {
+            let mut out = b"--profile needs profiles in ".to_vec();
+            out.extend_from_slice(&self.local.path);
+            out.extend_from_slice(b" or ");
+            out.extend_from_slice(&self.global.path);
+            out.extend_from_slice(b"; neither has a \"supervisor\" key.");
+            out
+        } else if self.local.present {
+            let mut out = b"--profile needs profiles in the loop file ".to_vec();
+            out.extend_from_slice(&self.local.path);
+            out.extend_from_slice(b"; it has no \"supervisor\" key.");
+            out
+        } else if !self.global.present {
+            let mut out = b"--profile needs the loop file ".to_vec();
+            out.extend_from_slice(&self.global.path);
+            out.extend_from_slice(b", and it does not exist.");
+            out
+        } else {
+            let mut out = b"--profile needs profiles in the loop file ".to_vec();
+            out.extend_from_slice(&self.global.path);
+            out.extend_from_slice(b"; it has no \"supervisor\" key.");
+            out
+        };
+        (message, vec![next])
+    }
+
+    pub fn missing_profile_refusal(&self, name: &str, loop_name: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let names = self.profile_names();
+        let list = if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        };
+        let detail = format!(
+            "--profile: no profile named {}; profiles: {list}",
+            tojson(name)
+        );
+        let mut next = b"Next: the person runs ".to_vec();
+        next.extend_from_slice(loop_name);
+        next.extend_from_slice(b" config, or corrects the file by hand");
+        if self.local.present && self.global.present {
+            return (detail.into_bytes(), vec![next]);
+        }
+        let target = if self.local.present {
+            &self.local.path
+        } else {
+            &self.global.path
+        };
+        let mut message = b"the loop file ".to_vec();
+        message.extend_from_slice(target);
+        message.extend_from_slice(b" is not valid:");
+        let line = format!("- {detail}").into_bytes();
+        (message, vec![line, next])
+    }
+
+    pub fn no_agents_message(&self) -> Vec<u8> {
+        if self.local.present && self.global.present {
+            let mut out = b"--role: neither ".to_vec();
+            out.extend_from_slice(&self.local.path);
+            out.extend_from_slice(b" nor ");
+            out.extend_from_slice(&self.global.path);
+            out.extend_from_slice(b" has named agents");
+            return out;
+        }
+        let target = if self.local.present {
+            &self.local.path
+        } else {
+            &self.global.path
+        };
+        let mut out = b"--role: the loop file ".to_vec();
+        out.extend_from_slice(target);
+        out.extend_from_slice(b" has no named agents");
+        out
+    }
+
+    pub fn either_path_text(&self) -> String {
+        if self.local.present && !self.global.present {
+            String::from_utf8_lossy(&self.local.path).into_owned()
+        } else {
+            String::from_utf8_lossy(&self.global.path).into_owned()
+        }
+    }
 }
 
 impl LoopFile {
@@ -842,7 +1231,153 @@ pub(crate) fn mode_block(
     }
 }
 
-pub(crate) fn role_row(table: &mut String, agents: &mut BTreeSet<String>, role: &str, item: &J) {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RoleSources(BTreeSet<(String, String, bool)>);
+
+impl RoleSources {
+    pub(crate) fn insert(&mut self, role: &str, agent: &str, is_local: bool) {
+        if !role.is_empty() && !agent.is_empty() {
+            self.0
+                .insert((role.to_string(), agent.to_string(), is_local));
+        }
+    }
+
+    pub(crate) fn remove_role(&mut self, role: &str) {
+        self.0.retain(|(existing, _, _)| existing != role);
+    }
+
+    pub(crate) fn remove_prefix(&mut self, prefix: &str) {
+        self.0
+            .retain(|(existing, _, _)| !existing.starts_with(prefix));
+    }
+
+    pub(crate) fn extend(&mut self, other: &RoleSources) {
+        self.0.extend(other.0.iter().cloned());
+    }
+
+    pub(crate) fn encode(&self, default_local: bool) -> Option<String> {
+        if !self
+            .0
+            .iter()
+            .any(|(_, _, is_local)| *is_local != default_local)
+        {
+            return None;
+        }
+        let items: Vec<String> = self
+            .0
+            .iter()
+            .map(|(role, agent, is_local)| {
+                format!("{role}:{agent}:{}", if *is_local { "l" } else { "g" })
+            })
+            .collect();
+        Some(items.join(","))
+    }
+
+    pub(crate) fn decode(encoded: &str, table: &str, default_local: bool) -> Self {
+        let mut sources = Self::default();
+        if !encoded.is_empty() {
+            for item in encoded.split(',') {
+                let mut parts = item.split(':');
+                let (Some(role), Some(agent), Some(side), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    continue;
+                };
+                match side {
+                    "l" => sources.insert(role, agent, true),
+                    "g" => sources.insert(role, agent, false),
+                    _ => {}
+                }
+            }
+            if !sources.0.is_empty() {
+                return sources;
+            }
+        }
+        for line in
+            String::from_utf8_lossy(crate::session_state::role_table_part(table.as_bytes())).lines()
+        {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut fields = line.split('\t');
+            let (Some(role), Some(agent)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            sources.insert(role, agent, default_local);
+        }
+        sources
+    }
+
+    pub(crate) fn agent_locals(&self, agent: &str) -> (bool, bool) {
+        let mut has_local = false;
+        let mut has_global = false;
+        for (_, known, is_local) in &self.0 {
+            if known == agent {
+                if *is_local {
+                    has_local = true;
+                } else {
+                    has_global = true;
+                }
+            }
+        }
+        (has_local, has_global)
+    }
+}
+
+fn format_invalid_files(
+    local_path: &[u8],
+    local_problems: &[u8],
+    global_path: &[u8],
+    global_problems: &[u8],
+    loop_name: &[u8],
+) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+    if local_problems.is_empty() && global_problems.is_empty() {
+        return None;
+    }
+    let mut next = b"Next: the person runs ".to_vec();
+    next.extend_from_slice(loop_name);
+    next.extend_from_slice(b" config, or corrects the file by hand");
+    if !global_problems.is_empty() && !local_problems.is_empty() {
+        let mut message = b"the loop files ".to_vec();
+        message.extend_from_slice(local_path);
+        message.extend_from_slice(b" and ");
+        message.extend_from_slice(global_path);
+        message.extend_from_slice(b" are not valid:");
+        let mut lines = Vec::new();
+        for (path, problems) in [(local_path, local_problems), (global_path, global_problems)] {
+            let mut head = path.to_vec();
+            head.push(b':');
+            lines.push(head);
+            for line in loop_text::lines(problems) {
+                lines.push(line.to_vec());
+            }
+        }
+        lines.push(next);
+        return Some((message, lines));
+    }
+    let (path, problems) = if !local_problems.is_empty() {
+        (local_path, local_problems)
+    } else {
+        (global_path, global_problems)
+    };
+    let mut message = b"the loop file ".to_vec();
+    message.extend_from_slice(path);
+    message.extend_from_slice(b" is not valid:");
+    let mut lines: Vec<Vec<u8>> = loop_text::lines(problems)
+        .map(|line| line.to_vec())
+        .collect();
+    lines.push(next);
+    Some((message, lines))
+}
+
+pub(crate) fn role_row(
+    table: &mut String,
+    sources: &mut RoleSources,
+    agents: &mut BTreeSet<String>,
+    role: &str,
+    item: &J,
+    is_local: bool,
+) {
     let model = item.get("model").and_then(J::str).unwrap_or_default();
     let effort = item.get("effort").and_then(J::str).unwrap_or_default();
     let peak = item
@@ -861,12 +1396,14 @@ pub(crate) fn role_row(table: &mut String, agents: &mut BTreeSet<String>, role: 
             for agent in list {
                 let agent = agent.str().unwrap_or_default();
                 agents.insert(agent.to_string());
+                sources.insert(role, agent, is_local);
                 let _ = writeln!(table, "{}", row(agent));
             }
         }
         _ => {
             let agent = item.get("agent").and_then(J::str).unwrap_or_default();
             agents.insert(agent.to_string());
+            sources.insert(role, agent, is_local);
             let _ = writeln!(table, "{}", row(agent));
         }
     }
@@ -874,46 +1411,61 @@ pub(crate) fn role_row(table: &mut String, agents: &mut BTreeSet<String>, role: 
 
 fn role_item(
     table: &mut String,
+    sources: &mut RoleSources,
     agents: &mut BTreeSet<String>,
     role: &str,
     item: &J,
-    named: &[(String, J)],
+    item_local: bool,
+    named: &[(String, J, bool)],
 ) {
     match item {
         J::Str(name) => {
-            if let Some((_, entry)) = named.iter().find(|(known, _)| known == name) {
-                role_row(table, agents, role, entry);
+            if let Some((_, entry, entry_local)) = named.iter().find(|(known, _, _)| known == name)
+            {
+                role_row(table, sources, agents, role, entry, *entry_local);
             }
         }
         J::Arr(items) if !items.is_empty() => {
             for entry in items {
-                role_item(table, agents, role, entry, named);
+                role_item(table, sources, agents, role, entry, item_local, named);
             }
         }
-        _ => role_row(table, agents, role, item),
+        _ => role_row(table, sources, agents, role, item, item_local),
     }
 }
 
 fn role_entries(
     table: &mut String,
+    sources: &mut RoleSources,
     agents: &mut BTreeSet<String>,
     role: &str,
     item: &J,
-    named: &[(String, J)],
+    item_local: bool,
+    named: &[(String, J, bool)],
 ) {
-    role_item(table, agents, role, item, named);
+    role_item(table, sources, agents, role, item, item_local, named);
 }
 
 pub(crate) fn entry_rows(
     role: &str,
     item: &J,
-    named: &[(String, J)],
-) -> (Vec<String>, BTreeSet<String>) {
+    item_local: bool,
+    named: &[(String, J, bool)],
+) -> (Vec<String>, RoleSources, BTreeSet<String>) {
     let mut table = String::new();
+    let mut sources = RoleSources::default();
     let mut agents = BTreeSet::new();
-    role_item(&mut table, &mut agents, role, item, named);
+    role_item(
+        &mut table,
+        &mut sources,
+        &mut agents,
+        role,
+        item,
+        item_local,
+        named,
+    );
     let rows = table.lines().map(str::to_string).collect();
-    (rows, agents)
+    (rows, sources, agents)
 }
 
 fn setting_row(
@@ -923,6 +1475,7 @@ fn setting_row(
     model: &[u8],
     effort: &[u8],
     peak: &[u8],
+    local: bool,
 ) -> io::Result<()> {
     out.write_all(b"  ")?;
     out.write_all(name)?;
@@ -948,6 +1501,9 @@ fn setting_row(
         out.write_all(peak)?;
         out.write_all(b" UTC")?;
     }
+    if local {
+        out.write_all(b" (local)")?;
+    }
     out.write_all(b"\n")
 }
 
@@ -967,7 +1523,7 @@ pub(crate) fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
         let model = fields.next().unwrap_or_default();
         let effort = fields.next().unwrap_or_default();
         let peak = fields.next().unwrap_or_default();
-        setting_row(out, role, agent, model, effort, peak)?;
+        setting_row(out, role, agent, model, effort, peak, false)?;
     }
     Ok(())
 }
@@ -999,19 +1555,13 @@ fn readable_agent_list(item: &J) -> Option<Vec<String>> {
     Some(agents)
 }
 
-fn named_agents_block(
+fn named_agents_entries_block(
     out: &mut impl Write,
-    supervisor: &J,
+    entries: &[(String, J, bool)],
     agents: &mut BTreeSet<String>,
 ) -> io::Result<()> {
-    if supervisor.get("agents").is_none() {
-        return Ok(());
-    }
     out.write_all(b"Agents:\n")?;
-    let Some(entries) = supervisor.get("agents").and_then(J::fields) else {
-        return Ok(());
-    };
-    for (name, item) in entries {
+    for (name, item, is_local) in entries {
         let Some(list) = readable_agent_list(item) else {
             continue;
         };
@@ -1032,9 +1582,28 @@ fn named_agents_block(
             model.as_bytes(),
             effort.as_bytes(),
             peak.as_bytes(),
+            *is_local,
         )?;
     }
     Ok(())
+}
+
+fn named_agents_block(
+    out: &mut impl Write,
+    local_sup: Option<&J>,
+    global_sup: Option<&J>,
+    agents: &mut BTreeSet<String>,
+) -> io::Result<()> {
+    if local_sup.and_then(|s| s.get("agents")).is_none()
+        && global_sup.and_then(|s| s.get("agents")).is_none()
+    {
+        return Ok(());
+    }
+    let entries = merge_entries_with_source(
+        local_sup.and_then(|s| s.get("agents")),
+        global_sup.and_then(|s| s.get("agents")),
+    );
+    named_agents_entries_block(out, &entries, agents)
 }
 
 fn is_skill_file(root: &Path, file: &[u8]) -> bool {
@@ -1168,109 +1737,184 @@ pub(crate) fn agent_problems(agents: &BTreeSet<String>, root: &Path) -> Vec<u8> 
     out
 }
 
-#[cfg(test)]
-pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<String>) {
-    profile_table_with(&[], item)
+pub(crate) fn agent_problems_refusal(
+    agents: &BTreeSet<String>,
+    sources: &RoleSources,
+    local_path: &[u8],
+    global_path: &[u8],
+    root: &Path,
+    loop_name: &[u8],
+) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+    let mut local_problems = Vec::new();
+    let mut global_problems = Vec::new();
+    for agent in agents {
+        let single = BTreeSet::from([agent.clone()]);
+        let problems = agent_problems(&single, root);
+        if problems.is_empty() {
+            continue;
+        }
+        let (has_local, has_global) = sources.agent_locals(agent);
+        if has_local {
+            local_problems.extend_from_slice(&problems);
+        }
+        if has_global {
+            global_problems.extend_from_slice(&problems);
+        }
+    }
+    format_invalid_files(
+        local_path,
+        &local_problems,
+        global_path,
+        &global_problems,
+        loop_name,
+    )
 }
 
-pub(crate) fn profile_table_with(named: &[(String, J)], item: &J) -> (String, BTreeSet<String>) {
+#[cfg(test)]
+pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<String>) {
+    let (table, _, agents) = profile_table_with(&[], item, false);
+    (table, agents)
+}
+
+pub(crate) fn profile_table_with(
+    named: &[(String, J, bool)],
+    item: &J,
+    profile_local: bool,
+) -> (String, RoleSources, BTreeSet<String>) {
     let mut table = String::new();
+    let mut sources = RoleSources::default();
     let mut agents = BTreeSet::new();
     role_entries(
         &mut table,
+        &mut sources,
         &mut agents,
         "designer",
         item.get("designer").unwrap_or(&J::Null),
+        profile_local,
         named,
     );
     role_entries(
         &mut table,
+        &mut sources,
         &mut agents,
         "architect",
         item.get("architect").unwrap_or(&J::Null),
+        profile_local,
         named,
     );
     role_entries(
         &mut table,
+        &mut sources,
         &mut agents,
         "dev",
         item.get("dev").unwrap_or(&J::Null),
+        profile_local,
         named,
     );
     if let Some(gate) = item.get("gate") {
-        role_entries(&mut table, &mut agents, "gate", gate, named);
+        role_entries(
+            &mut table,
+            &mut sources,
+            &mut agents,
+            "gate",
+            gate,
+            profile_local,
+            named,
+        );
     }
     let audit = item.get("audit").unwrap_or(&J::Null);
     role_entries(
         &mut table,
+        &mut sources,
         &mut agents,
         "lead",
         audit.get("lead").unwrap_or(&J::Null),
+        profile_local,
         named,
     );
     if let Some(J::Arr(extras)) = audit.get("extra") {
         for (index, extra) in extras.iter().enumerate() {
             role_entries(
                 &mut table,
+                &mut sources,
                 &mut agents,
                 &format!("audit-{}", index + 2),
                 extra,
+                profile_local,
                 named,
             );
         }
     }
     role_entries(
         &mut table,
+        &mut sources,
         &mut agents,
         "closer",
         item.get("closer").unwrap_or(&J::Null),
+        profile_local,
         named,
     );
-    (table, agents)
+    (table, sources, agents)
 }
 
-fn profile_rows(out: &mut impl Write, supervisor: &J, root: &Path) -> io::Result<BTreeSet<String>> {
-    let mut table = String::new();
-    let mut agents = BTreeSet::new();
-    let named: &[(String, J)] = supervisor.get("agents").and_then(J::fields).unwrap_or(&[]);
-    let profiles = supervisor
-        .get("profiles")
-        .and_then(J::fields)
-        .unwrap_or_default();
-    let project_default = crate::session::project_profile(supervisor, root);
-    for (name, item) in profiles {
-        let mut mark = match supervisor.get("default") {
-            Some(J::Str(default)) => {
-                if default == name {
-                    " (default)".to_string()
-                } else {
-                    String::new()
-                }
-            }
+fn default_mark_for_profile(name: &str, local_sup: Option<&J>, global_sup: Option<&J>) -> String {
+    let local_default = local_sup.and_then(|s| s.get("default"));
+    let global_default = global_sup.and_then(|s| s.get("default"));
+    if let Some(J::Str(default)) = local_default {
+        return if default == name {
+            " (default (local))".to_string()
+        } else {
+            String::new()
+        };
+    }
+    let local_entries = local_default.and_then(J::fields).unwrap_or(&[]);
+    let local_has_star = local_entries.iter().any(|(key, _)| key == "*");
+    let local_keys: Vec<&str> = local_entries
+        .iter()
+        .filter(|(_, value)| value.str() == Some(name))
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let mut parts = Vec::new();
+    if !local_keys.is_empty() {
+        parts.push(format!("default (local) for {}", local_keys.join(", ")));
+    }
+    if !local_has_star {
+        match global_default {
+            Some(J::Str(default)) if default == name => parts.push("default".to_string()),
             Some(other) => {
-                let keys: Vec<&str> = other
+                let global_keys: Vec<&str> = other
                     .fields()
                     .unwrap_or_default()
                     .iter()
-                    .filter(|(_, value)| value.str() == Some(name.as_str()))
+                    .filter(|(key, value)| {
+                        value.str() == Some(name)
+                            && !local_entries.iter().any(|(lkey, _)| lkey == key)
+                    })
                     .map(|(key, _)| key.as_str())
                     .collect();
-                if keys.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (default for {})", keys.join(", "))
+                if !global_keys.is_empty() {
+                    parts.push(format!("default for {}", global_keys.join(", ")));
                 }
             }
-            None => String::new(),
-        };
-        if project_default == Some(name.as_str()) {
-            if mark.is_empty() {
-                mark = " (default for this project, from project entry)".to_string();
-            } else {
-                mark.pop();
-                mark.push_str(", and for this project from project entry)");
-            }
+            None => {}
         }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
+}
+
+fn profile_rows(out: &mut impl Write, files: &LoopFiles) -> io::Result<BTreeSet<String>> {
+    let mut table = String::new();
+    let mut agents = BTreeSet::new();
+    let named = files.merged_agents_with_source();
+    let local_sup = files.local_sup();
+    let global_sup = files.global_sup();
+    for (name, item, is_local) in files.merged_profiles_with_source() {
+        let local_mark = if is_local { " (local)" } else { "" };
+        let mark = default_mark_for_profile(&name, local_sup, global_sup);
         let rounds = item.get("rounds").and_then(J::num).unwrap_or(3.0).floor();
         let parallel = item
             .get("parallel")
@@ -1300,14 +1944,14 @@ fn profile_rows(out: &mut impl Write, supervisor: &J, root: &Path) -> io::Result
             .unwrap_or_default();
         let _ = writeln!(
             table,
-            "profile\tProfile {name}{mark}, rounds: {rounds}{parallel}{sessions}"
+            "profile\tProfile {name}{local_mark}{mark}, rounds: {rounds}{parallel}{sessions}"
         );
-        let (rows, more) = profile_table_with(named, item);
+        let (rows, _, more) = profile_table_with(&named, &item, is_local);
         table.push_str(&rows);
         agents.extend(more);
     }
     role_rows(out, table.as_bytes())?;
-    named_agents_block(out, supervisor, &mut agents)?;
+    named_agents_block(out, local_sup, global_sup, &mut agents)?;
     Ok(agents)
 }
 
@@ -1495,12 +2139,63 @@ fn show_path(path: &[u8]) -> Vec<u8> {
     path.to_vec()
 }
 
+fn indented_more(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    for line in loop_text::lines(bytes) {
+        out.write_all(b"    ")?;
+        out.write_all(line)?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+fn problems_section(out: &mut impl Write, files: &LoopFiles) -> io::Result<()> {
+    parts_line(out, &[b"Problems:"])?;
+    if !files.local.present {
+        return indented(out, &files.global.problems);
+    }
+    if !files.global.problems.is_empty() {
+        parts_line(out, &[b"  ", &files.global.path, b":"])?;
+        indented_more(out, &files.global.problems)?;
+    }
+    if !files.local.problems.is_empty() {
+        parts_line(out, &[b"  ", &files.local.path, b":"])?;
+        indented_more(out, &files.local.problems)?;
+    }
+    Ok(())
+}
+
+fn invalid_settings_tail(
+    out: &mut impl Write,
+    files: &LoopFiles,
+    global_sup: Option<&J>,
+    root: &Path,
+) -> io::Result<()> {
+    parts_line(
+        out,
+        &[b"Profile: none: work refuses the file until its problems are corrected"],
+    )?;
+    let mut agents = BTreeSet::new();
+    let local_sup = files
+        .local
+        .raw
+        .as_ref()
+        .and_then(|value| value.get("supervisor"));
+    named_agents_block(out, local_sup, global_sup, &mut agents)?;
+    problems_section(out, files)?;
+    let install = agent_problems(&agents, root);
+    if !install.is_empty() {
+        indented(out, &install)?;
+    }
+    Ok(())
+}
+
 fn settings_block(
     out: &mut impl Write,
-    file: &LoopFile,
+    files: &LoopFiles,
     root: &Path,
     warning: bool,
 ) -> io::Result<()> {
+    let file = &files.global;
     parts_line(
         out,
         &[
@@ -1513,6 +2208,9 @@ fn settings_block(
             },
         ],
     )?;
+    if files.local.present {
+        parts_line(out, &[b"Local loop file: ", &files.local.path])?;
+    }
     if !file.problems.is_empty() {
         parts_line(out, &[b"Invoke: off (the loop file is not valid)"])?;
         parts_line(out, &[b"Signal: off (the loop file is not valid)"])?;
@@ -1521,21 +2219,8 @@ fn settings_block(
         if warning {
             parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
         }
-        parts_line(
-            out,
-            &[b"Profile: none: work refuses the file until its problems are corrected"],
-        )?;
-        let mut agents = BTreeSet::new();
-        if let Some(supervisor) = file.raw.as_ref().and_then(|value| value.get("supervisor")) {
-            named_agents_block(out, supervisor, &mut agents)?;
-        }
-        parts_line(out, &[b"Problems:"])?;
-        indented(out, &file.problems)?;
-        let install = agent_problems(&agents, root);
-        if !install.is_empty() {
-            indented(out, &install)?;
-        }
-        return Ok(());
+        let global_sup = file.raw.as_ref().and_then(|value| value.get("supervisor"));
+        return invalid_settings_tail(out, files, global_sup, root);
     }
     if let Some(model) = file.navigator_model() {
         parts_line(out, &[b"Navigator model: ", model.as_bytes()])?;
@@ -1581,14 +2266,17 @@ fn settings_block(
     if warning {
         parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
     }
-    let Some(supervisor) = file.value.as_ref().and_then(|v| v.get("supervisor")) else {
+    if !files.local.problems.is_empty() {
+        return invalid_settings_tail(out, files, files.global_sup(), root);
+    }
+    if !files.has_supervisor() {
         parts_line(
             out,
             &[b"Profile: none: work runs every role in the agent of its own session, with that agent's default model and effort"],
         )?;
         return parts_line(out, &[b"Problems: none"]);
-    };
-    let agents = profile_rows(out, supervisor, root)?;
+    }
+    let agents = profile_rows(out, files)?;
     let problems = agent_problems(&agents, root);
     if problems.is_empty() {
         parts_line(out, &[b"Problems: none"])
@@ -1613,7 +2301,7 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Err(code) => return Ok(code),
     };
     let project = read_project(&root, blt_dir.as_deref());
-    let file = read_loop_file(&root, "");
+    let files = read_loop_files(&root, blt_dir.as_deref(), "");
     let loop_name = issue::loop_name(self_path);
     let root_bytes = path_bytes(&root);
     let mut out = io::stdout().lock();
@@ -1629,11 +2317,14 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         )?;
     }
     mode_block(&mut out, &project, &loop_name)?;
-    let warning = notes_inside_repo(&root, &project, &file);
-    settings_block(&mut out, &file, &root, warning)?;
+    let warning = notes_inside_repo(&root, &project, &files.global);
+    settings_block(&mut out, &files, &root, warning)?;
     if !show {
         parts_line(&mut out, &[b"Read:  ", &project.shown])?;
-        parts_line(&mut out, &[b"       ", &file.path])?;
+        parts_line(&mut out, &[b"       ", &files.global.path])?;
+        if files.local.present {
+            parts_line(&mut out, &[b"       ", &files.local.path])?;
+        }
         parts_line(
             &mut out,
             &[
@@ -1646,10 +2337,20 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             &mut out,
             &[
                 b"       ",
-                &file.path,
+                &files.global.path,
                 b" (after the person confirms the whole file)",
             ],
         )?;
+        if files.local.present {
+            parts_line(
+                &mut out,
+                &[
+                    b"       ",
+                    &files.local.path,
+                    b" (after the person confirms the whole file)",
+                ],
+            )?;
+        }
         let mut blt = b"cd ".to_vec();
         blt.extend_from_slice(&quote(&root_bytes, false));
         blt.extend_from_slice(b" && ");
@@ -1665,7 +2366,8 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             include_str!("../../loop/roles/config.md"),
             &[
                 (b"CONFIG", &project.shown[..]),
-                (b"LOOP_FILE", &file.path[..]),
+                (b"LOOP_FILE", &files.global.path[..]),
+                (b"LOCAL_LOOP_FILE", &files.local.path[..]),
                 (b"BLT", &blt[..]),
                 (b"LOOP", &rendered_loop[..]),
             ],
@@ -1881,63 +2583,115 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_projects_checks_object_text_and_profile() {
-        let valid = r#"{"supervisor": {"default": "p", "projects": {"/no/such/dir": "p", "/empty": ""}, "profiles": {"p": {}, "": {}}}}"#;
-        assert!(
-            !problems(valid)
-                .iter()
-                .any(|line| line.starts_with("supervisor.projects")),
-            "{:?}",
-            problems(valid)
+    fn unknown_projects_key_is_refused() {
+        let found = problems(
+            r#"{"supervisor": {"default": "p", "projects": {"/a": "p"}, "profiles": {"p": {}}}}"#,
         );
-        let empty = r#"{"supervisor": {"default": "p", "projects": {}, "profiles": {"p": {}}}}"#;
         assert!(
-            !problems(empty)
+            found
                 .iter()
-                .any(|line| line.starts_with("supervisor.projects")),
-            "{:?}",
-            problems(empty)
+                .any(|line| line == "supervisor: unknown key \"projects\""),
+            "{found:?}"
         );
-        let not_object =
-            r#"{"supervisor": {"default": "p", "projects": ["p"], "profiles": {"p": {}}}}"#;
-        assert!(
-            problems(not_object)
-                .iter()
-                .any(|line| line == "supervisor.projects: not a JSON object"),
-            "{:?}",
-            problems(not_object)
+    }
+
+    #[test]
+    fn local_loop_file_accepts_only_supervisor_and_optional_keys() {
+        let full = |text: &str| json::stream(text.as_bytes()).unwrap().remove(0);
+        let global = full(
+            r#"{"supervisor": {"default": "g", "agents": {"ga": {"agent": "claude", "model": "m", "effort": "low"}}, "profiles": {"g": {"designer": "ga", "architect": "ga", "dev": "ga", "audit": {"lead": "ga", "extra": []}, "closer": "ga"}}}}"#,
         );
-        let bad_entries = r#"{"supervisor": {"default": "p", "projects": {"/a": 3, "/b": "", "/c": "missing"}, "profiles": {"p": {}}}}"#;
-        let found = problems(bad_entries);
+        let global_sup = global.get("supervisor");
+        for ok in [
+            r#"{}"#,
+            r#"{"supervisor": {}}"#,
+            r#"{"supervisor": {"default": "g"}}"#,
+            r#"{"supervisor": {"default": {"claude": "g"}}}"#,
+            r#"{"supervisor": {"agents": {"la": {"agent": "codex", "model": "m2", "effort": "low"}}}}"#,
+            r#"{"supervisor": {"profiles": {"l": {"designer": "ga", "architect": "ga", "dev": "ga", "audit": {"lead": "ga", "extra": []}, "closer": "ga"}}}}"#,
+        ] {
+            let found = local_loop_problems(&full(ok), global_sup, false, false);
+            assert!(found.is_empty(), "{ok}: {found:?}");
+        }
+        let bad = full(
+            r#"{"invoke": "here", "signal": "bell", "navigator": {}, "receive": {}, "navigator_commit": "on", "stats": "off", "supervisor": {"projects": {}, "default": "missing", "profiles": {"l": {"designer": "nope", "architect": "ga", "dev": "ga", "audit": {"lead": "ga", "extra": []}, "closer": "ga"}}}}"#,
+        );
+        let found = local_loop_problems(&bad, global_sup, false, false);
         for expected in [
-            "supervisor.projects./a: not a text",
-            "supervisor.projects./b: no profile named \"\"",
-            "supervisor.projects./c: no profile named \"missing\"",
+            "unknown key \"invoke\"",
+            "unknown key \"signal\"",
+            "unknown key \"navigator\"",
+            "unknown key \"receive\"",
+            "unknown key \"navigator_commit\"",
+            "unknown key \"stats\"",
+            "supervisor: unknown key \"projects\"",
+            "supervisor.default: no profile named \"missing\"",
+            "supervisor.profiles.l.designer: no agent named \"nope\"; names: ga",
         ] {
             assert!(
                 found.iter().any(|line| line == expected),
                 "missing {expected} in {found:?}"
             );
         }
-        for (text, broken) in [
-            (
-                r#"{"supervisor": {"default": "p", "projects": {"/r": "missing"}}}"#,
-                "supervisor: no \"profiles\" key",
+        let skipped = local_loop_problems(
+            &full(
+                r#"{"supervisor": {"default": "missing", "profiles": {"l": {"designer": "nope", "architect": "ga", "dev": "ga", "audit": {"lead": "ga", "extra": []}, "closer": "ga"}}}}"#,
             ),
-            (
-                r#"{"supervisor": {"default": "p", "projects": {"/r": "missing"}, "profiles": []}}"#,
-                "supervisor.profiles: not a JSON object",
+            None,
+            true,
+            true,
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let bad_local_profiles = local_loop_problems(
+            &full(r#"{"supervisor": {"default": "missing", "profiles": []}}"#),
+            None,
+            false,
+            false,
+        );
+        assert_eq!(
+            bad_local_profiles,
+            vec!["supervisor.profiles: not a JSON object"]
+        );
+        let no_global = local_loop_problems(
+            &full(r#"{"supervisor": {"default": "missing"}}"#),
+            None,
+            false,
+            false,
+        );
+        assert_eq!(
+            no_global,
+            vec!["supervisor.default: no profile named \"missing\""]
+        );
+        let skip_only_profiles = local_loop_problems(
+            &full(
+                r#"{"supervisor": {"default": "missing", "profiles": {"l": {"designer": "nope", "architect": "ga", "dev": "ga", "audit": {"lead": "ga", "extra": []}, "closer": "ga"}}}}"#,
             ),
-        ] {
-            let found = problems(text);
-            assert!(found.iter().any(|line| line == broken), "{found:?}");
-            assert!(
-                found
-                    .iter()
-                    .any(|line| line == "supervisor.projects./r: no profile named \"missing\""),
-                "{found:?}"
-            );
-        }
+            None,
+            true,
+            false,
+        );
+        assert_eq!(
+            skip_only_profiles,
+            vec![
+                "supervisor.profiles.l.designer: no agent named \"nope\"; the file has no named agents",
+                "supervisor.profiles.l.architect: no agent named \"ga\"; the file has no named agents",
+                "supervisor.profiles.l.dev: no agent named \"ga\"; the file has no named agents",
+                "supervisor.profiles.l.closer: no agent named \"ga\"; the file has no named agents",
+                "supervisor.profiles.l.audit.lead: no agent named \"ga\"; the file has no named agents",
+            ]
+        );
+        let skip_only_agents = local_loop_problems(
+            &full(
+                r#"{"supervisor": {"default": "missing", "profiles": {"l": {"designer": "nope", "architect": "ga", "dev": "ga", "audit": {"lead": "ga", "extra": []}, "closer": "ga"}}}}"#,
+            ),
+            None,
+            false,
+            true,
+        );
+        assert_eq!(
+            skip_only_agents,
+            vec!["supervisor.default: no profile named \"missing\""]
+        );
     }
 
     #[test]
@@ -2002,7 +2756,7 @@ mod tests {
                 .unwrap()[0]
                 .clone();
         let mut problems = Vec::new();
-        profile("p", &listed, &[], &mut problems);
+        profile("p", &listed, &[], false, &mut problems);
         assert!(
             problems
                 .iter()
@@ -2018,7 +2772,7 @@ mod tests {
         )
         .unwrap()[0];
         let mut problems = Vec::new();
-        profile("p", value, &[], &mut problems);
+        profile("p", value, &[], false, &mut problems);
         assert!(
             problems
                 .iter()

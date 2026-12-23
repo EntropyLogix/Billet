@@ -142,6 +142,7 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
             &[
                 ("CONFIG", ".blt/config.json"),
                 ("LOOP_FILE", "<case>/xdg/config/blt/loop.json"),
+                ("LOCAL_LOOP_FILE", ".blt/loop.json"),
                 ("BLT", BLT),
                 ("LOOP", LOOP),
             ],

@@ -74778,7 +74778,7 @@ fn engine_state_write_race() {
     fs::create_dir_all(&state).unwrap();
     let padding = format!("{}\n", "x".repeat(1023)).repeat(4096);
     let base = format!(
-        "{padding}# state\nstate=running\nkind=work\nprofile=one\nwhy=project entry\nfile=test\nlimit=3\nbase=0\naudits=3\nstarted=now\n"
+        "{padding}# state\nstate=running\nkind=work\nprofile=one\nwhy=default\nfile=test\nlimit=3\nbase=0\naudits=3\nstarted=now\n"
     );
     fs::write(state.join("run"), &base).unwrap();
     let ready = s.root.join("write-ready");
@@ -79218,54 +79218,32 @@ fn loop_cruise_add_refuses_a_bad_saved_default_table() {
 
 #[cfg(unix)]
 #[test]
-fn loop_supervisor_projects_applies_to_work_session_one_cruise_and_config() {
-    let s = two_profile_setup("supervisor-projects");
+fn loop_local_file_profiles_defaults_agents_and_roles() {
+    let s = two_profile_setup("local-loop-file");
     git_repo(&s.main, &["add", "-A"]);
     git_repo(&s.main, &["commit", "-qm", "track project"]);
     let wt = s.main.with_file_name("main-wt");
     add_linked_worktree(&s.main, &wt);
-    let other = s.root.join("other");
-    fs::create_dir_all(&other).unwrap();
-    git_repo(&other, &["init", "-q", "-b", "main"]);
-    disable_git_maintenance(&other);
-    ok(&other, &["init", "--no-hooks"]);
-    git_repo(&other, &["add", "-A"]);
-    git_repo(&other, &["commit", "-qm", "init other"]);
-    let other_id = {
-        let o = blt_command()
-            .args(["add", "Other issue"])
-            .current_dir(&other)
-            .env("HOME", s.root.join("home"))
-            .env("XDG_CONFIG_HOME", s.root.join("config"))
-            .env("XDG_STATE_HOME", s.root.join("state"))
-            .output()
-            .unwrap();
-        assert!(o.status.success());
-        String::from_utf8(o.stdout).unwrap().trim().to_string()
-    };
-    let main_key = fs::canonicalize(&s.main).unwrap();
-    let main_key = main_key.to_string_lossy().into_owned();
-    let base_profiles = json!({
-        "one": named_profile("a", json!("a"), "a", "a"),
-        "two": named_profile("a", json!("b"), "b", "a")
-    });
-    let write_cfg = |projects: Option<Value>| {
-        let mut value: Value = serde_json::from_str(&cruise_named_file(
-            &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
-            base_profiles.clone(),
-            json!({"claude": "one"}),
-        ))
-        .unwrap();
-        value["invoke"] = json!("here");
-        if let Some(projects) = projects {
-            value["supervisor"]["projects"] = projects;
-        }
-        s.write_loop_file(&value.to_string());
-    };
+    let local_path = s.main.join(".blt/loop.json");
+    let wt_local_path = wt.join(".blt/loop.json");
+    fs::create_dir_all(wt.join(".blt")).unwrap();
+    fs::write(&wt_local_path, "{ not json from worktree").unwrap();
+
     let run_in = |dir: &Path, args: &[&str], env: &[(&str, &str)]| -> String {
         let mut cmd = s.command(args, env);
         cmd.current_dir(dir);
         loop_checked_ok(cmd.output().unwrap(), args)
+    };
+    let refuse_in = |dir: &Path, args: &[&str], env: &[(&str, &str)]| -> String {
+        let mut cmd = s.command(args, env);
+        cmd.current_dir(dir);
+        let out = cmd.output().unwrap();
+        assert!(
+            !out.status.success(),
+            "expected failure for {args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
     };
     let profile_line = |out: &str| {
         out.lines()
@@ -79273,8 +79251,8 @@ fn loop_supervisor_projects_applies_to_work_session_one_cruise_and_config() {
             .unwrap_or_else(|| panic!("no Profile line in:\n{out}"))
             .to_owned()
     };
-    let read_run = |base: &Path, id: &str| -> String {
-        let key = key_of(base, id);
+    let read_run = |id: &str| -> String {
+        let key = key_of(&s.main, id);
         s.root
             .join("state/blt-loop")
             .read_dir()
@@ -79284,556 +79262,1281 @@ fn loop_supervisor_projects_applies_to_work_session_one_cruise_and_config() {
             .map(|p| fs::read_to_string(p).unwrap())
             .unwrap_or_default()
     };
-
-    write_cfg(Some(json!({ main_key.clone(): "two" })));
-    let shown_main = s.ok(&["config", "--show"], &[]);
-    assert!(
-        shown_main.contains("\nProfile one (default for claude), rounds: 3\n")
-            && shown_main.contains(
-                "\nProfile two (default for this project, from project entry), rounds: 3\n"
-            ),
-        "{shown_main}"
-    );
-    let shown_wt = run_in(&wt, &["config", "--show"], &[]);
-    assert!(
-        shown_wt
-            .contains("\nProfile two (default for this project, from project entry), rounds: 3\n"),
-        "{shown_wt}"
-    );
-    let shown_other = run_in(&other, &["config", "--show"], &[]);
-    assert!(
-        shown_other.contains("\nProfile one (default for claude), rounds: 3\n")
-            && shown_other.contains("\nProfile two, rounds: 3\n")
-            && !shown_other.contains("project entry"),
-        "{shown_other}"
-    );
-
-    let work_claude = s.add("Work claude");
-    let work_unknown = s.add("Work unknown");
-    let work_override = s.add("Work override");
-    let work_wt = s.add("Work wt");
-    assert_eq!(
-        profile_line(&s.ok(&["work", &work_claude], &CLAUDE_SESSION)),
-        "Profile: two (project entry)"
-    );
-    assert_eq!(
-        profile_line(&s.ok(&["work", &work_unknown], &[])),
-        "Profile: two (project entry)"
-    );
-    assert_eq!(
-        profile_line(&s.ok(
-            &["work", &work_override, "--profile", "one"],
-            &CLAUDE_SESSION
-        )),
-        "Profile: one (--profile)"
-    );
-    assert_eq!(
-        profile_line(&run_in(&wt, &["work", &work_wt], &CLAUDE_SESSION)),
-        "Profile: two (project entry)"
-    );
-    assert_eq!(
-        profile_line(&run_in(&other, &["work", &other_id], &CLAUDE_SESSION)),
-        "Profile: one (default for claude)"
-    );
-
-    let one_main = s.add("One main");
-    let one_wt = s.add("One wt");
-    let one_unknown = s.add("One unknown");
-    for id in [&one_main, &one_wt, &one_unknown] {
-        cruise_prepare(&s, id);
-    }
-    s.ok(&["session", "one", &one_main, "dev"], &CLAUDE_SESSION);
-    let stored = read_run(&s.main, &one_main);
-    assert!(
-        stored.contains("profile=two\n")
-            && stored.contains("why=project entry\n")
-            && stored.contains("dev\tcodex\tm-b\t"),
-        "{stored}"
-    );
-    run_in(&wt, &["session", "one", &one_wt, "dev"], &CLAUDE_SESSION);
-    let stored_wt = read_run(&s.main, &one_wt);
-    assert!(
-        stored_wt.contains("profile=two\n")
-            && stored_wt.contains("why=project entry\n")
-            && stored_wt.contains("dev\tcodex\tm-b\t"),
-        "{stored_wt}"
-    );
-    s.ok(&["session", "one", &one_unknown, "dev"], &[]);
-    let stored_unknown = read_run(&s.main, &one_unknown);
-    assert!(
-        stored_unknown.contains("profile=two\n")
-            && stored_unknown.contains("why=project entry\n")
-            && stored_unknown.contains("dev\tcodex\tm-b\t"),
-        "{stored_unknown}"
-    );
-    let other_one = {
-        let o = blt_command()
-            .args(["add", "Other one"])
-            .current_dir(&other)
-            .env("HOME", s.root.join("home"))
-            .env("XDG_CONFIG_HOME", s.root.join("config"))
-            .env("XDG_STATE_HOME", s.root.join("state"))
-            .output()
-            .unwrap();
-        assert!(o.status.success());
-        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    let write_local = |val: &Value| {
+        fs::write(&local_path, val.to_string()).unwrap();
     };
-    let handoff = other.join(format!(
-        ".blt/docs/{}/review/round-01/handoff.md",
-        key_of(&other, &other_one)
-    ));
-    fs::create_dir_all(handoff.parent().unwrap()).unwrap();
-    fs::write(&handoff, "# Handoff\n").unwrap();
-    run_in(
-        &other,
-        &["session", "one", &other_one, "dev"],
-        &CLAUDE_SESSION,
-    );
-    let stored_other = read_run(&other, &other_one);
-    assert!(
-        stored_other.contains("profile=one\n")
-            && stored_other.contains("why=default for claude\n")
-            && stored_other.contains("dev\tclaude\tm-a\t"),
-        "{stored_other}"
-    );
+    let write_global = |val: &Value| {
+        s.write_loop_file(&val.to_string());
+    };
+    let make_global = |agents: Value, profiles: Value, default: Value| {
+        json!({
+            "invoke": "here",
+            "supervisor": {
+                "default": default,
+                "agents": agents,
+                "profiles": profiles,
+            }
+        })
+    };
 
-    let cruise_main = s.add("Cruise main");
-    let cruise_wt = s.add("Cruise wt");
-    let cruise_override = s.add("Cruise override");
-    let cruise_unknown = s.add("Cruise unknown");
-    for id in [&cruise_main, &cruise_wt, &cruise_override, &cruise_unknown] {
-        cruise_prepare(&s, id);
-    }
+    let g_agents = json!({
+        "a": named_entry("claude", "m-a", "low"),
+        "b": named_entry("codex", "m-b", "low"),
+        "shared": {
+            "agent": "claude",
+            "model": "m-shared-g",
+            "effort": "low",
+            "peak_hours": [{"days": "mon-fri", "hours": ["01:00-04:00"]}],
+        },
+    });
+    let mut g_same = named_profile("a", json!("a"), "a", "a");
+    g_same["gate"] = json!("a");
+    g_same["rounds"] = json!(7);
+    let g_profiles = json!({
+        "global_only": named_profile("a", json!("a"), "a", "a"),
+        "same": g_same,
+        "uses_shared": named_profile("shared", json!("shared"), "shared", "shared"),
+    });
+    write_global(&make_global(
+        g_agents.clone(),
+        g_profiles.clone(),
+        json!({"claude": "global_only", "codex": "global_only"}),
+    ));
+
+    let no_local = s.ok(&["config", "--show"], &[]);
+    assert!(
+        !no_local.contains("Local loop file:")
+            && !no_local.contains("(local)")
+            && no_local.contains("\nProfile global_only (default for claude, codex), rounds: 3\n"),
+        "{no_local}"
+    );
+    let w_no_local = s.add("Work no local");
+    assert_eq!(
+        profile_line(&s.ok(&["work", &w_no_local], &CLAUDE_SESSION)),
+        "Profile: global_only (default for claude)"
+    );
+    let o_no_local = s.add("One no local");
+    cruise_prepare(&s, &o_no_local);
+    s.ok(&["session", "one", &o_no_local, "dev"], &CLAUDE_SESSION);
+    assert!(
+        read_run(&o_no_local).contains("profile=global_only\n")
+            && !read_run(&o_no_local).contains("profile_local=1\n")
+    );
+    let c_no_local = s.add("Cruise no local");
+    cruise_prepare(&s, &c_no_local);
     let cruise_env = [
         ("CLAUDECODE", "1"),
         ("CRUISE_GATE", "dev"),
         ("BLT_LOOP_WAIT", "1"),
     ];
-    let out = s.ok(&["navigate", "cruise", &cruise_main], &cruise_env);
-    assert_eq!(profile_line(&out), "Profile: two (project entry)");
-    wait_until("project entry cruise dev starts codex", || {
-        fs::read_to_string(s.root.join("cruise-calls"))
-            .unwrap_or_default()
-            .contains(&format!("dev codex {cruise_main}\n"))
-    });
-    let over = s.ok(
-        &["navigate", "cruise", &cruise_override, "--profile", "one"],
-        &[("CLAUDECODE", "1"), ("BLT_LOOP_WAIT", "1")],
-    );
-    assert!(
-        over.contains(&format!("Added:   {cruise_override}\n")),
-        "{over}"
-    );
-    assert!(over.contains("; profile one\n"), "{over}");
-    s.ok(&["navigate", "cruise", "stop"], &[]);
-
-    let _ = fs::remove_file(s.root.join("gate-open"));
-    let wt_out = run_in(&wt, &["navigate", "cruise", &cruise_wt], &cruise_env);
-    assert_eq!(profile_line(&wt_out), "Profile: two (project entry)");
-    wait_until("linked worktree cruise dev starts codex", || {
-        fs::read_to_string(s.root.join("cruise-calls"))
-            .unwrap_or_default()
-            .contains(&format!("dev codex {cruise_wt}\n"))
-    });
-    s.ok(&["navigate", "cruise", "stop"], &[]);
-
-    let _ = fs::remove_file(s.root.join("gate-open"));
-    let unknown_out = s.ok(
-        &["navigate", "cruise", &cruise_unknown],
-        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
-    );
-    assert_eq!(profile_line(&unknown_out), "Profile: two (project entry)");
-    wait_until("unknown agent cruise dev starts codex", || {
-        fs::read_to_string(s.root.join("cruise-calls"))
-            .unwrap_or_default()
-            .contains(&format!("dev codex {cruise_unknown}\n"))
-    });
-    s.ok(&["navigate", "cruise", "stop"], &[]);
-
-    let other_cruise = {
-        let o = blt_command()
-            .args(["add", "Other cruise"])
-            .current_dir(&other)
-            .env("HOME", s.root.join("home"))
-            .env("XDG_CONFIG_HOME", s.root.join("config"))
-            .env("XDG_STATE_HOME", s.root.join("state"))
-            .output()
-            .unwrap();
-        assert!(o.status.success());
-        String::from_utf8(o.stdout).unwrap().trim().to_string()
-    };
-    let o = blt_command()
-        .args([
-            "note",
-            &other_cruise,
-            "--by",
-            "navigator",
-            "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
-        ])
-        .current_dir(&other)
-        .env("HOME", s.root.join("home"))
-        .env("XDG_CONFIG_HOME", s.root.join("config"))
-        .env("XDG_STATE_HOME", s.root.join("state"))
-        .output()
-        .unwrap();
-    assert!(o.status.success());
-    let _ = fs::remove_file(s.root.join("gate-open"));
-    let other_out = run_in(&other, &["navigate", "cruise", &other_cruise], &cruise_env);
+    let out_c_no_local = s.ok(&["navigate", "cruise", &c_no_local], &cruise_env);
     assert_eq!(
-        profile_line(&other_out),
-        "Profile: one (default for claude)"
+        profile_line(&out_c_no_local),
+        "Profile: global_only (default for claude)"
     );
-    wait_until("other project cruise dev starts claude", || {
-        fs::read_to_string(s.root.join("cruise-calls"))
-            .unwrap_or_default()
-            .contains(&format!("dev claude {other_cruise}\n"))
-    });
-    run_in(&other, &["navigate", "cruise", "stop"], &[]);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = fs::remove_file(s.root.join("gate-open"));
 
-    let cruise_start = s.add("Cruise start override");
-    let cruise_later = s.add("Cruise later default");
-    for id in [&cruise_start, &cruise_later] {
+    let local_full = json!({
+        "supervisor": {
+            "default": {"claude": "local_only"},
+            "agents": {
+                "shared": named_entry("codex", "m-shared-l", "high"),
+                "extra_l": named_entry("codex", "m-extra-l", "medium"),
+            },
+            "profiles": {
+                "local_only": named_profile("a", json!("extra_l"), "b", "a"),
+                "same": named_profile("b", json!("b"), "b", "b"),
+            }
+        }
+    });
+    write_local(&local_full);
+
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("Local loop file: .blt/loop.json\n")
+            && shown
+                .contains("\nProfile local_only (local) (default (local) for claude), rounds: 3\n")
+            && shown.contains("\nProfile same (local), rounds: 3\n")
+            && shown.contains("\nProfile global_only (default for codex), rounds: 3\n")
+            && shown.contains("\nProfile uses_shared, rounds: 3\n")
+            && shown.contains("  dev        codex, m-shared-l, high\n")
+            && shown.contains("  shared     codex, m-shared-l, high (local)\n")
+            && !shown.contains("peak hours")
+            && !shown.contains("rounds: 7")
+            && shown.contains("  extra_l    codex, m-extra-l, medium (local)\n")
+            && shown.contains("  a          claude, m-a, low\n"),
+        "{shown}"
+    );
+    let local_same_section = shown
+        .split("\nProfile same (local), rounds: 3\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\nProfile ").next())
+        .unwrap_or_default();
+    assert!(!local_same_section.contains("  gate "), "{shown}");
+
+    let shown_wt = run_in(&wt, &["config", "--show"], &[]);
+    assert!(
+        shown_wt.contains("Local loop file: .blt/loop.json\n")
+            && shown_wt
+                .contains("\nProfile local_only (local) (default (local) for claude), rounds: 3\n"),
+        "{shown_wt}"
+    );
+
+    let w_local_def = s.add("Work local default");
+    let w_fallback = s.add("Work local default fallback");
+    let w_same = s.add("Work same name");
+    let w_global = s.add("Work global only");
+    let w_shared = s.add("Work global profile local agent");
+    let w_role_local = s.add("Work role over local");
+    let w_role_global = s.add("Work role over global");
+    let w_wt = s.add("Work from wt");
+
+    assert_eq!(
+        profile_line(&s.ok(&["work", &w_local_def], &CLAUDE_SESSION)),
+        "Profile: local_only (local) (default (local) for claude)"
+    );
+    assert!(read_run(&w_local_def).contains("dev\tcodex\tm-extra-l\tmedium\n"));
+
+    let codex_env = [("CODEX_THREAD_ID", "t-1")];
+    assert_eq!(
+        profile_line(&s.ok(&["work", &w_fallback], &codex_env)),
+        "Profile: global_only (default for codex)"
+    );
+    assert!(read_run(&w_fallback).contains("dev\tclaude\tm-a\tlow\n"));
+
+    assert_eq!(
+        profile_line(&s.ok(&["work", &w_same, "--profile", "same"], &CLAUDE_SESSION)),
+        "Profile: same (local) (--profile)"
+    );
+    let same_run = read_run(&w_same);
+    assert!(
+        same_run.contains("dev\tcodex\tm-b\tlow\n")
+            && !same_run.contains("gate\t")
+            && same_run.contains("limit=3\n"),
+        "{same_run}"
+    );
+
+    assert_eq!(
+        profile_line(&s.ok(
+            &["work", &w_global, "--profile", "global_only"],
+            &CLAUDE_SESSION
+        )),
+        "Profile: global_only (--profile)"
+    );
+
+    assert_eq!(
+        profile_line(&s.ok(
+            &["work", &w_shared, "--profile", "uses_shared"],
+            &CLAUDE_SESSION
+        )),
+        "Profile: uses_shared (--profile)"
+    );
+    assert!(read_run(&w_shared).contains("dev\tcodex\tm-shared-l\thigh\n"));
+
+    s.ok(
+        &[
+            "work",
+            &w_role_local,
+            "--profile",
+            "local_only",
+            "--role",
+            "dev=a",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(read_run(&w_role_local).contains("dev\tclaude\tm-a\tlow\n"));
+
+    s.ok(
+        &[
+            "work",
+            &w_role_global,
+            "--profile",
+            "global_only",
+            "--role",
+            "dev=extra_l",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(read_run(&w_role_global).contains("dev\tcodex\tm-extra-l\tmedium\n"));
+
+    assert_eq!(
+        profile_line(&run_in(&wt, &["work", &w_wt], &CLAUDE_SESSION)),
+        "Profile: local_only (local) (default (local) for claude)"
+    );
+
+    let o_local = s.add("One local");
+    let o_fallback = s.add("One fallback");
+    let o_same = s.add("One same");
+    let o_shared = s.add("One shared");
+    let o_role_local = s.add("One role local");
+    let o_role_global = s.add("One role global");
+    let o_wt = s.add("One wt");
+    for id in [
+        &o_local,
+        &o_fallback,
+        &o_same,
+        &o_shared,
+        &o_role_local,
+        &o_role_global,
+        &o_wt,
+    ] {
         cruise_prepare(&s, id);
     }
-    let _ = fs::remove_file(s.root.join("gate-open"));
-    let start = s.ok(
+    s.ok(&["session", "one", &o_local, "dev"], &CLAUDE_SESSION);
+    assert!(
+        read_run(&o_local).contains("profile=local_only\n")
+            && read_run(&o_local).contains("dev\tcodex\tm-extra-l\tmedium\n")
+    );
+    s.ok(&["session", "one", &o_fallback, "dev"], &codex_env);
+    assert!(
+        read_run(&o_fallback).contains("profile=global_only\n")
+            && read_run(&o_fallback).contains("dev\tclaude\tm-a\tlow\n")
+    );
+    s.ok(
+        &["session", "one", &o_same, "dev", "--profile", "same"],
+        &CLAUDE_SESSION,
+    );
+    assert!(read_run(&o_same).contains("dev\tcodex\tm-b\tlow\n"));
+    s.ok(
+        &[
+            "session",
+            "one",
+            &o_shared,
+            "dev",
+            "--profile",
+            "uses_shared",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(read_run(&o_shared).contains("dev\tcodex\tm-shared-l\thigh\n"));
+    s.ok(
+        &[
+            "session",
+            "one",
+            &o_role_local,
+            "dev",
+            "--profile",
+            "local_only",
+            "--role",
+            "dev=a",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(read_run(&o_role_local).contains("dev\tclaude\tm-a\tlow\n"));
+    s.ok(
+        &[
+            "session",
+            "one",
+            &o_role_global,
+            "dev",
+            "--profile",
+            "global_only",
+            "--role",
+            "dev=extra_l",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(read_run(&o_role_global).contains("dev\tcodex\tm-extra-l\tmedium\n"));
+    run_in(&wt, &["session", "one", &o_wt, "dev"], &CLAUDE_SESSION);
+    assert!(
+        read_run(&o_wt).contains("profile=local_only\n")
+            && read_run(&o_wt).contains("dev\tcodex\tm-extra-l\tmedium\n")
+    );
+
+    let c_local = s.add("Cruise local");
+    let c_global = s.add("Cruise global");
+    let c_same = s.add("Cruise same");
+    let c_shared = s.add("Cruise shared");
+    let c_role = s.add("Cruise role");
+    let c_role_local = s.add("Cruise role local");
+    let c_fallback = s.add("Cruise fallback");
+    let c_wt = s.add("Cruise wt");
+    for id in [
+        &c_local,
+        &c_global,
+        &c_same,
+        &c_shared,
+        &c_role,
+        &c_role_local,
+        &c_fallback,
+        &c_wt,
+    ] {
+        cruise_prepare(&s, id);
+    }
+    let out = s.ok(
+        &["navigate", "cruise", &c_local, "--parallel", "6"],
+        &cruise_env,
+    );
+    assert_eq!(
+        profile_line(&out),
+        "Profile: local_only (local) (default (local) for claude)"
+    );
+    wait_until("local cruise dev starts codex", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {c_local}\n"))
+    });
+    s.ok(
+        &["navigate", "cruise", &c_global, "--profile", "global_only"],
+        &cruise_env,
+    );
+    s.ok(
+        &["navigate", "cruise", &c_same, "--profile", "same"],
+        &cruise_env,
+    );
+    s.ok(
+        &["navigate", "cruise", &c_shared, "--profile", "uses_shared"],
+        &cruise_env,
+    );
+    s.ok(
         &[
             "navigate",
             "cruise",
-            &cruise_start,
+            &c_role,
             "--profile",
-            "one",
+            "global_only",
+            "--role",
+            "dev=extra_l",
+        ],
+        &cruise_env,
+    );
+    s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &c_role_local,
+            "--profile",
+            "local_only",
+            "--role",
+            "dev=a",
+        ],
+        &cruise_env,
+    );
+    assert!(
+        fs::read_to_string(state_dir_of(&s, &c_global).join("roles"))
+            .unwrap()
+            .contains("dev\tclaude\tm-a\tlow\n")
+    );
+    let c_same_roles = fs::read_to_string(state_dir_of(&s, &c_same).join("roles")).unwrap();
+    assert!(
+        c_same_roles.contains("dev\tcodex\tm-b\tlow\n")
+            && !c_same_roles.contains("gate\t")
+            && c_same_roles.contains("limit=3\n"),
+        "{c_same_roles}"
+    );
+    let c_shared_roles = fs::read_to_string(state_dir_of(&s, &c_shared).join("roles")).unwrap();
+    assert!(
+        c_shared_roles.contains("dev\tcodex\tm-shared-l\thigh\n")
+            && !c_shared_roles.contains("mon-fri"),
+        "{c_shared_roles}"
+    );
+    assert!(
+        fs::read_to_string(state_dir_of(&s, &c_role).join("roles"))
+            .unwrap()
+            .contains("dev\tcodex\tm-extra-l\tmedium\n")
+    );
+    assert!(
+        fs::read_to_string(state_dir_of(&s, &c_role_local).join("roles"))
+            .unwrap()
+            .contains("dev\tclaude\tm-a\tlow\n")
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let out_fb = s.ok(
+        &["navigate", "cruise", &c_fallback],
+        &[
+            ("CODEX_THREAD_ID", "t-1"),
+            ("CRUISE_GATE", "dev"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    assert_eq!(
+        profile_line(&out_fb),
+        "Profile: global_only (default for codex)"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let out_wt = run_in(&wt, &["navigate", "cruise", &c_wt], &cruise_env);
+    assert_eq!(
+        profile_line(&out_wt),
+        "Profile: local_only (local) (default (local) for claude)"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    write_local(&json!({
+        "supervisor": {
+            "profiles": {
+                "no_def_local": named_profile("b", json!("b"), "b", "b")
+            }
+        }
+    }));
+    let o_def_global_local_present = s.add("One default global local omits default");
+    cruise_prepare(&s, &o_def_global_local_present);
+    s.ok(
+        &["session", "one", &o_def_global_local_present, "dev"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        read_run(&o_def_global_local_present).contains("profile=global_only\n")
+            && !read_run(&o_def_global_local_present).contains("profile_local=1\n")
+    );
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let c_def_global_local_present = s.add("Cruise default global local omits default");
+    cruise_prepare(&s, &c_def_global_local_present);
+    assert_eq!(
+        profile_line(&s.ok(
+            &["navigate", "cruise", &c_def_global_local_present],
+            &cruise_env
+        )),
+        "Profile: global_only (default for claude)"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    write_local(&json!({"supervisor": {"default": "global_only"}}));
+    let shown_cross = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_cross.contains("\nProfile global_only (default (local)), rounds: 3\n"),
+        "{shown_cross}"
+    );
+    let w_cross = s.add("Work local default global profile");
+    assert_eq!(
+        profile_line(&s.ok(&["work", &w_cross], &CLAUDE_SESSION)),
+        "Profile: global_only (default (local))"
+    );
+
+    let ext_root = s.root.join("ext");
+    fs::create_dir_all(&ext_root).unwrap();
+    git_repo(&ext_root, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&ext_root);
+    ok(&ext_root, &["init", "--no-hooks"]);
+    let ext_reg = ext_root.join(".blt");
+    fs::write(
+        ext_reg.join("loop.json"),
+        json!({
+            "supervisor": {
+                "default": "ext_p",
+                "profiles": {"ext_p": named_profile("b", json!("b"), "b", "b")}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let ext_dir_str = ext_reg.to_string_lossy().into_owned();
+    let ext_shown = s.ok(&["config", "--show"], &[("BLT_DIR", &ext_dir_str)]);
+    assert!(
+        ext_shown.contains(&format!("Local loop file: {ext_dir_str}/loop.json\n"))
+            && ext_shown.contains("\nProfile ext_p (local) (default (local)), rounds: 3\n"),
+        "{ext_shown}"
+    );
+
+    let w_bad_local = s.add("Work bad local");
+    let w_bad_global = s.add("Work bad global");
+    let w_bad_both = s.add("Work bad both");
+    fs::write(
+        &local_path,
+        r#"{"invoke": "here", "supervisor": {"projects": {}}}"#,
+    )
+    .unwrap();
+    let err_local = refuse_in(&s.main, &["work", &w_bad_local], &CLAUDE_SESSION);
+    assert!(
+        err_local.contains(".blt/loop.json")
+            && err_local.contains("unknown key \"invoke\"")
+            && err_local.contains("supervisor: unknown key \"projects\""),
+        "{err_local}"
+    );
+    let show_bad_local = s.ok(&["config", "--show"], &[]);
+    assert!(
+        show_bad_local.contains(".blt/loop.json:")
+            && show_bad_local.contains("unknown key \"invoke\"")
+            && show_bad_local.contains("supervisor: unknown key \"projects\""),
+        "{show_bad_local}"
+    );
+    let c_bad_local = s.add("Cruise bad local");
+    cruise_prepare(&s, &c_bad_local);
+    let err_cruise = refuse_in(
+        &s.main,
+        &["navigate", "cruise", &c_bad_local],
+        &CLAUDE_SESSION,
+    );
+    assert!(err_cruise.contains(".blt/loop.json"), "{err_cruise}");
+    let o_bad_local = s.add("One bad local");
+    cruise_prepare(&s, &o_bad_local);
+    let err_one = refuse_in(
+        &s.main,
+        &["session", "one", &o_bad_local, "dev"],
+        &CLAUDE_SESSION,
+    );
+    assert!(err_one.contains(".blt/loop.json"), "{err_one}");
+
+    write_local(&local_full);
+    s.write_loop_file(
+        r#"{"supervisor": {"default": "x", "projects": {"/a": "x"}, "profiles": {"x": {}}}}"#,
+    );
+    let err_global = refuse_in(&s.main, &["work", &w_bad_global], &CLAUDE_SESSION);
+    assert!(
+        err_global.contains(&s.loop_file().to_string_lossy().into_owned())
+            && err_global.contains("supervisor: unknown key \"projects\""),
+        "{err_global}"
+    );
+    let c_bad_global = s.add("Cruise bad global");
+    cruise_prepare(&s, &c_bad_global);
+    let err_c_global = refuse_in(
+        &s.main,
+        &["navigate", "cruise", &c_bad_global],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_c_global.contains(&s.loop_file().to_string_lossy().into_owned())
+            && err_c_global.contains("supervisor: unknown key \"projects\""),
+        "{err_c_global}"
+    );
+    let o_bad_global = s.add("One bad global");
+    cruise_prepare(&s, &o_bad_global);
+    let err_o_global = refuse_in(
+        &s.main,
+        &["session", "one", &o_bad_global, "dev"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_o_global.contains(&s.loop_file().to_string_lossy().into_owned())
+            && err_o_global.contains("supervisor: unknown key \"projects\""),
+        "{err_o_global}"
+    );
+
+    write_local(&json!({
+        "supervisor": {
+            "agents": {"la_only": named_entry("codex", "m-la", "low")},
+            "profiles": {"only_l": named_profile("la_only", json!("la_only"), "la_only", "la_only")}
+        }
+    }));
+    write_global(&make_global(
+        g_agents.clone(),
+        json!({"g_ref": named_profile("la_only", json!("a"), "a", "a")}),
+        json!("only_l"),
+    ));
+    let w_indep = s.add("Work global independent of local");
+    let err_indep = refuse_in(&s.main, &["work", &w_indep], &CLAUDE_SESSION);
+    assert!(
+        err_indep.contains(&s.loop_file().to_string_lossy().into_owned())
+            && !err_indep.contains(".blt/loop.json")
+            && err_indep.contains("supervisor.default: no profile named \"only_l\"")
+            && err_indep.contains("no agent named \"la_only\""),
+        "{err_indep}"
+    );
+
+    fs::write(&local_path, "{broken").unwrap();
+    let err_both = refuse_in(&s.main, &["work", &w_bad_both], &CLAUDE_SESSION);
+    assert!(
+        err_both.contains(".blt/loop.json")
+            && err_both.contains(&s.loop_file().to_string_lossy().into_owned()),
+        "{err_both}"
+    );
+
+    let o_only_local = s.add("One only local file");
+    cruise_prepare(&s, &o_only_local);
+    write_global(&make_global(
+        g_agents.clone(),
+        g_profiles.clone(),
+        json!({"codex": "global_only"}),
+    ));
+    write_local(&json!({
+        "supervisor": {
+            "default": {"claude": "only_local"},
+            "profiles": {"only_local": named_profile("l", json!("l"), "l", "l")},
+            "agents": {"l": named_entry("codex", "m-l", "low")}
+        }
+    }));
+    s.ok(&["session", "one", &o_only_local, "dev"], &CLAUDE_SESSION);
+    assert!(
+        read_run(&o_only_local).contains("profile=only_local\n")
+            && read_run(&o_only_local).contains("profile_local=1\n")
+            && read_run(&o_only_local).contains("dev\tcodex\tm-l\tlow\n")
+    );
+    let _ = fs::remove_file(s.loop_file());
+    write_local(&json!({
+        "supervisor": {
+            "default": "only_local",
+            "profiles": {"only_local": named_profile("l", json!("l"), "l", "l")},
+            "agents": {"l": named_entry("codex", "m-l", "low")}
+        }
+    }));
+    let w_only_local = s.add("Work only local file");
+    assert_eq!(
+        profile_line(&s.ok(&["work", &w_only_local], &CLAUDE_SESSION)),
+        "Profile: only_local (local) (default (local))"
+    );
+    let c_only_local = s.add("Cruise only local file");
+    cruise_prepare(&s, &c_only_local);
+    let out_only_local = s.ok(&["navigate", "cruise", &c_only_local], &cruise_env);
+    assert_eq!(
+        profile_line(&out_only_local),
+        "Profile: only_local (local) (default (local))"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let shown_only_local = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_only_local.contains("(does not exist)")
+            && shown_only_local.contains("Local loop file: .blt/loop.json\n")
+            && shown_only_local
+                .contains("\nProfile only_local (local) (default (local)), rounds: 3\n"),
+        "{shown_only_local}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_local_file_in_receive() {
+    let f = Fork::new("local-loop-receive");
+    f.receive_setup();
+    let local_path = f.owner.join(".blt/loop.json");
+    let global_path = f.d.join("oxcfg/blt/loop.json");
+    let write_local = |val: &Value| fs::write(&local_path, val.to_string()).unwrap();
+    let audit_profile = |lead: Value, extra: Value| {
+        json!({
+            "designer": lead.clone(),
+            "architect": lead.clone(),
+            "dev": lead.clone(),
+            "audit": {"lead": lead, "extra": extra},
+            "closer": lead,
+        })
+    };
+    let reset_audit = || {
+        let _ = fs::remove_dir_all(f.d.join("agent-calls"));
+        let _ = fs::remove_dir_all(f.owner.join(".git/blt-loop-receive"));
+    };
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(8, "work", &sha, true);
+    f.write_runs(&[f.ci_run(8, &sha, 601, "action_required", Value::Null)]);
+    fs::write(f.d.join("response-lead"), "Clean.\n\nVerdict: accepted\n").unwrap();
+
+    let _ = fs::remove_file(&global_path);
+    write_local(&json!({
+        "supervisor": {
+            "default": "only_local",
+            "profiles": {
+                "only_local": audit_profile(
+                    json!({"agent": "codex", "model": "m-local-lead", "effort": "low"}),
+                    json!([])
+                )
+            }
+        }
+    }));
+    let o = f.receive(&["receive", "8", "--audit-only"], None);
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(out.contains("Verdict: accepted\n"), "{out} {err}");
+    assert!(
+        f.agent_calls()
+            .iter()
+            .any(|(agent, _, args, _, _)| agent == "codex" && args.contains("m-local-lead")),
+        "{:?}",
+        f.agent_calls()
+    );
+
+    f.receive_loop_file(
+        &json!({
+            "supervisor": {
+                "default": {"claude": "g", "codex": "g"},
+                "agents": {"shared": named_entry("claude", "m-g-shared", "low")},
+                "profiles": {
+                    "g": audit_profile(json!("shared"), json!([])),
+                    "same": audit_profile(
+                        json!({"agent": "claude", "model": "m-g-same", "effort": "low"}),
+                        json!([])
+                    )
+                }
+            }
+        })
+        .to_string(),
+    );
+    write_local(&json!({
+        "supervisor": {
+            "default": {"claude": "same"},
+            "agents": {"shared": named_entry("codex", "m-l-shared", "low")},
+            "profiles": {
+                "same": audit_profile(
+                    json!({"agent": "codex", "model": "m-l-same", "effort": "low"}),
+                    json!([])
+                )
+            }
+        }
+    }));
+    reset_audit();
+    let o_same = f.receive(&["receive", "8", "--audit-only"], None);
+    let out_same = String::from_utf8_lossy(&o_same.stdout);
+    let err_same = String::from_utf8_lossy(&o_same.stderr);
+    assert!(
+        out_same.contains("Verdict: accepted\n"),
+        "{out_same} {err_same}"
+    );
+    assert!(
+        f.agent_calls()
+            .iter()
+            .any(|(agent, _, args, _, _)| agent == "codex" && args.contains("m-l-same")),
+        "{:?}",
+        f.agent_calls()
+    );
+
+    reset_audit();
+    let mut codex_cmd = f.receive_command(&["receive", "8", "--audit-only"]);
+    codex_cmd
+        .env_remove("CLAUDECODE")
+        .env("CODEX_THREAD_ID", "t-1");
+    let o_fb = output_with_limit(codex_cmd, None, RECEIVE_TEST_LIMIT, "receive");
+    let out_fb = String::from_utf8_lossy(&o_fb.stdout);
+    let err_fb = String::from_utf8_lossy(&o_fb.stderr);
+    assert!(out_fb.contains("Verdict: accepted\n"), "{out_fb} {err_fb}");
+    assert!(
+        f.agent_calls()
+            .iter()
+            .any(|(agent, _, args, _, _)| agent == "codex" && args.contains("m-l-shared")),
+        "{:?}",
+        f.agent_calls()
+    );
+
+    let pr_local_sha = f.pr_branch("work-local", |dir| {
+        fs::write(dir.join("feature.txt"), "feature2\n").unwrap();
+        fs::create_dir_all(dir.join(".blt")).unwrap();
+        fs::write(dir.join(".blt/loop.json"), "{broken from pr").unwrap();
+    });
+    f.write_pr(9, "work-local", &pr_local_sha, true);
+    f.write_runs(&[f.ci_run(9, &pr_local_sha, 602, "action_required", Value::Null)]);
+    let o_pr_local = f.receive(&["receive", "9", "--audit-only"], None);
+    let pr_local_err = String::from_utf8_lossy(&o_pr_local.stderr);
+    assert!(!o_pr_local.status.success());
+    assert!(
+        !pr_local_err.contains("is not valid")
+            && pr_local_err.contains("files outside the issue file and its document tree"),
+        "{pr_local_err}"
+    );
+
+    fs::write(&local_path, r#"{"invoke": "here"}"#).unwrap();
+    let o_bad_local = f.receive(&["receive", "8", "--audit-only"], None);
+    assert!(!o_bad_local.status.success());
+    let bad_local_err = String::from_utf8_lossy(&o_bad_local.stderr);
+    assert!(
+        bad_local_err.contains(".blt/loop.json")
+            && bad_local_err.contains("unknown key \"invoke\""),
+        "{bad_local_err}"
+    );
+
+    write_local(&json!({"supervisor": {"default": "g"}}));
+    fs::write(&global_path, "{bad global").unwrap();
+    let o_bad_global = f.receive(&["receive", "8", "--audit-only"], None);
+    assert!(!o_bad_global.status.success());
+    let bad_global_err = String::from_utf8_lossy(&o_bad_global.stderr);
+    assert!(
+        bad_global_err.contains(&global_path.to_string_lossy().into_owned()),
+        "{bad_global_err}"
+    );
+
+    let _ = fs::remove_file(&local_path);
+    f.receive_loop_file(
+        &json!({
+            "supervisor": {
+                "default": "g",
+                "profiles": {
+                    "g": audit_profile(
+                        json!({"agent": "claude", "model": "m-g-only", "effort": "low"}),
+                        json!([])
+                    )
+                }
+            }
+        })
+        .to_string(),
+    );
+    reset_audit();
+    let o_global_only = f.receive(&["receive", "8", "--audit-only"], None);
+    let out_global_only = String::from_utf8_lossy(&o_global_only.stdout);
+    let err_global_only = String::from_utf8_lossy(&o_global_only.stderr);
+    assert!(
+        out_global_only.contains("Verdict: accepted\n"),
+        "{out_global_only} {err_global_only}"
+    );
+    assert!(
+        f.agent_calls()
+            .iter()
+            .any(|(agent, _, args, _, _)| agent == "claude" && args.contains("m-g-only")),
+        "{:?}",
+        f.agent_calls()
+    );
+}
+
+#[test]
+fn loop_local_file_blt_check_and_git_rules() {
+    let temp = dir("local-loop-check");
+    let repo = temp.0.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&repo);
+    ok(&repo, &["init", "--no-hooks"]);
+    let blt_gitignore = fs::read_to_string(repo.join(".blt/.gitignore")).unwrap();
+    assert!(!blt_gitignore.contains("loop.json"), "{blt_gitignore}");
+    fs::write(repo.join(".blt/loop.json"), "{}\n").unwrap();
+    let check_out = ok(&repo, &["check"]);
+    assert!(!check_out.contains("loop.json"), "{check_out}");
+    let tracked = Command::new("git")
+        .args(["ls-files", ".blt/loop.json"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(tracked.status.success());
+    assert!(String::from_utf8_lossy(&tracked.stdout).trim().is_empty());
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root_gitignore = fs::read_to_string(manifest_dir.join(".gitignore")).unwrap();
+    assert!(
+        root_gitignore.lines().any(|line| line == "/.blt/loop.json"),
+        "{root_gitignore}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_local_file_malformed_global_keeps_local_clean() {
+    let s = two_profile_setup("local-loop-malformed-global");
+    let local_path = s.main.join(".blt/loop.json");
+    let global_path = s.loop_file().to_string_lossy().into_owned();
+    let refuse = |args: &[&str], env: &[(&str, &str)]| -> String {
+        let out = s.command(args, env).output().unwrap();
+        assert!(
+            !out.status.success(),
+            "expected failure for {args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let g_profile = named_profile("a", json!("a"), "a", "a");
+    let g_agents_bad = json!({
+        "supervisor": {
+            "default": "g",
+            "agents": [],
+            "profiles": {"g": g_profile},
+        }
+    })
+    .to_string();
+    let cases = [
+        ("[]", json!({"supervisor": {"default": "g"}})),
+        (
+            r#"{"supervisor": []}"#,
+            json!({"supervisor": {"default": "g"}}),
+        ),
+        (
+            r#"{"supervisor": {"default": "g", "profiles": []}}"#,
+            json!({"supervisor": {"default": "g"}}),
+        ),
+        (
+            g_agents_bad.as_str(),
+            json!({
+                "supervisor": {
+                    "profiles": {
+                        "l": named_profile("ga", json!("ga"), "ga", "ga")
+                    }
+                }
+            }),
+        ),
+    ];
+    for (global_text, local_val) in &cases {
+        s.write_loop_file(global_text);
+        fs::write(&local_path, local_val.to_string()).unwrap();
+        let shown = s.ok(&["config", "--show"], &[]);
+        assert!(
+            shown.contains(&format!("  {global_path}:\n"))
+                && !shown.contains("  .blt/loop.json:\n")
+                && !shown.contains("supervisor.default: no profile named \"g\"")
+                && !shown.contains("no agent named \"ga\""),
+            "global={global_text}\n{shown}"
+        );
+        let id = s.add("Malformed global");
+        let err = refuse(&["work", &id], &CLAUDE_SESSION);
+        assert!(
+            err.contains(&format!("the loop file {global_path} is not valid:"))
+                && !err.contains(".blt/loop.json"),
+            "global={global_text}\n{err}"
+        );
+    }
+    let _ = fs::remove_file(s.loop_file());
+    fs::write(
+        &local_path,
+        r#"{"supervisor": {"default": "missing", "profiles": []}}"#,
+    )
+    .unwrap();
+    let shown_local_profiles = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_local_profiles.contains("supervisor.profiles: not a JSON object")
+            && !shown_local_profiles.contains("supervisor.default: no profile named \"missing\""),
+        "{shown_local_profiles}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_local_file_agent_problem_names_defining_file() {
+    let s = two_profile_setup("local-loop-agent-file");
+    let local_path = s.main.join(".blt/loop.json");
+    let global_path = s.loop_file().to_string_lossy().into_owned();
+    let refuse = |args: &[&str], env: &[(&str, &str)]| -> String {
+        let out = s.command(args, env).output().unwrap();
+        assert!(
+            !out.status.success(),
+            "expected failure for {args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let cruise_env = [
+        ("CLAUDECODE", "1"),
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let write_global = |val: &Value| s.write_loop_file(&val.to_string());
+    let write_local = |val: &Value| fs::write(&local_path, val.to_string()).unwrap();
+
+    write_global(&json!({
+        "invoke": "here",
+        "supervisor": {
+            "default": "g",
+            "agents": {
+                "ok_g": named_entry("claude", "m-ok", "low"),
+                "shared": named_entry("claude", "m-shared-g", "low"),
+                "bad_g": named_entry("pi", "m-bad-g", "low"),
+            },
+            "profiles": {
+                "g": named_profile("shared", json!("shared"), "shared", "shared"),
+                "g_ok": named_profile("ok_g", json!("ok_g"), "ok_g", "ok_g"),
+            }
+        }
+    }));
+    write_local(&json!({
+        "supervisor": {
+            "agents": {
+                "shared": named_entry("pi", "m-shared-l", "low"),
+                "bad_l": named_entry("pi", "m-bad-l", "low"),
+            }
+        }
+    }));
+
+    let w1 = s.add("Global profile local override");
+    let err_w1 = refuse(&["work", &w1, "--profile", "g"], &CLAUDE_SESSION);
+    assert!(
+        err_w1.contains("the loop file .blt/loop.json is not valid:")
+            && !err_w1.contains(&global_path)
+            && err_w1.contains("agent pi is not on PATH"),
+        "{err_w1}"
+    );
+    let o1 = s.add("One global profile local override");
+    cruise_prepare(&s, &o1);
+    let err_o1 = refuse(
+        &["session", "one", &o1, "dev", "--profile", "g"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_o1.contains("the loop file .blt/loop.json is not valid:")
+            && !err_o1.contains(&global_path),
+        "{err_o1}"
+    );
+    let c1 = s.add("Cruise global profile local override");
+    cruise_prepare(&s, &c1);
+    let err_c1 = refuse(
+        &["navigate", "cruise", &c1, "--profile", "g"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_c1.contains("the loop file .blt/loop.json is not valid:")
+            && !err_c1.contains(&global_path),
+        "{err_c1}"
+    );
+
+    let err_role_l = refuse(
+        &["work", &w1, "--profile", "g_ok", "--role", "dev=bad_l"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_role_l.contains("the loop file .blt/loop.json is not valid:")
+            && !err_role_l.contains(&global_path),
+        "{err_role_l}"
+    );
+
+    write_local(&json!({
+        "supervisor": {
+            "agents": {
+                "ok_l": named_entry("claude", "m-ok-l", "low"),
+                "bad_l": named_entry("pi", "m-bad-l", "low"),
+            },
+            "profiles": {
+                "l_uses_bad_g": named_profile("bad_g", json!("ok_l"), "ok_l", "ok_l"),
+                "l_ok": named_profile("ok_l", json!("ok_l"), "ok_l", "ok_l"),
+            }
+        }
+    }));
+    let w2 = s.add("Local profile bad global agent");
+    let err_w2 = refuse(&["work", &w2, "--profile", "l_uses_bad_g"], &CLAUDE_SESSION);
+    assert!(
+        err_w2.contains(&format!("the loop file {global_path} is not valid:"))
+            && !err_w2.contains(".blt/loop.json")
+            && err_w2.contains("agent pi is not on PATH"),
+        "{err_w2}"
+    );
+    let err_o2 = refuse(
+        &["session", "one", &o1, "dev", "--profile", "l_uses_bad_g"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_o2.contains(&format!("the loop file {global_path} is not valid:"))
+            && !err_o2.contains(".blt/loop.json"),
+        "{err_o2}"
+    );
+    let err_c2 = refuse(
+        &["navigate", "cruise", &c1, "--profile", "l_uses_bad_g"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_c2.contains(&format!("the loop file {global_path} is not valid:"))
+            && !err_c2.contains(".blt/loop.json"),
+        "{err_c2}"
+    );
+
+    let err_both = refuse(
+        &[
+            "work",
+            &w2,
+            "--profile",
+            "l_uses_bad_g",
+            "--role",
+            "closer=bad_l",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        err_both.contains("the loop files .blt/loop.json and ") && err_both.contains(&global_path),
+        "{err_both}"
+    );
+
+    let c_run = s.add("Cruise delete local then role");
+    cruise_prepare(&s, &c_run);
+    s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &c_run,
+            "--profile",
+            "l_ok",
             "--parallel",
             "2",
         ],
         &cruise_env,
     );
-    assert_eq!(profile_line(&start), "Profile: two (project entry)");
-    wait_until("explicit cruise dev starts claude", || {
-        fs::read_to_string(s.root.join("cruise-calls"))
-            .unwrap_or_default()
-            .contains(&format!("dev claude {cruise_start}\n"))
-    });
-    let first_roles = fs::read_to_string(state_dir_of(&s, &cruise_start).join("roles")).unwrap();
-    assert!(
-        first_roles.contains("profile=one\n") && first_roles.contains("dev\tclaude\tm-a\tlow\n"),
-        "{first_roles}"
-    );
-    let added = s.ok(
-        &["navigate", "cruise", &cruise_later],
-        &[("BLT_LOOP_WAIT", "1")],
+    fs::remove_file(&local_path).unwrap();
+    let err_deleted = refuse(
+        &["navigate", "cruise", &c_run, "--role", "dev=bad_g"],
+        &cruise_env,
     );
     assert!(
-        added.contains(&format!("Added:   {cruise_later}\n")),
-        "{added}"
-    );
-    wait_until("project default cruise dev starts codex", || {
-        fs::read_to_string(s.root.join("cruise-calls"))
-            .unwrap_or_default()
-            .contains(&format!("dev codex {cruise_later}\n"))
-    });
-    let later_roles = fs::read_to_string(state_dir_of(&s, &cruise_later).join("roles")).unwrap();
-    assert!(
-        later_roles.contains("profile=two\n")
-            && later_roles.contains("why=project entry\n")
-            && later_roles.contains("dev\tcodex\tm-b\tlow\n")
-            && !later_roles.contains("# choice profile"),
-        "{later_roles}"
+        err_deleted.contains(&format!("the loop file {global_path} is not valid:"))
+            && !err_deleted.contains(".blt/loop.json")
+            && err_deleted.contains("agent pi is not on PATH"),
+        "{err_deleted}"
     );
     s.ok(&["navigate", "cruise", "stop"], &[]);
 
-    write_cfg(Some(json!({ main_key.clone(): "one" })));
-    let shown_same = s.ok(&["config", "--show"], &[]);
-    assert!(
-        shown_same.contains(
-            "\nProfile one (default for claude, and for this project from project entry), rounds: 3\n"
-        ),
-        "{shown_same}"
-    );
-
-    write_cfg(Some(json!({ "/no/such/dir": "two" })));
-    let shown_missing_dir = s.ok(&["config", "--show"], &[]);
-    assert!(
-        shown_missing_dir.contains("\nProblems: none\n")
-            && shown_missing_dir.contains("\nProfile one (default for claude), rounds: 3\n")
-            && shown_missing_dir.contains("\nProfile two, rounds: 3\n"),
-        "{shown_missing_dir}"
-    );
-
-    write_cfg(Some(json!(["two"])));
-    let bad_obj = s.ok(&["config", "--show"], &[]);
-    assert!(
-        bad_obj.contains("- supervisor.projects: not a JSON object\n"),
-        "{bad_obj}"
-    );
-    write_cfg(Some(json!({ "/a": 3, "/b": "", "/c": "missing" })));
-    let bad_entries = s.ok(&["config", "--show"], &[]);
-    for expected in [
-        "- supervisor.projects./a: not a text\n",
-        "- supervisor.projects./b: no profile named \"\"\n",
-        "- supervisor.projects./c: no profile named \"missing\"\n",
-    ] {
-        assert!(
-            bad_entries.contains(expected),
-            "{expected} in:\n{bad_entries}"
-        );
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    write_local(&json!({
+        "supervisor": {
+            "default": "l_uses_bad_g",
+            "agents": {
+                "ok_l": named_entry("claude", "m-ok-l", "low"),
+            },
+            "profiles": {
+                "l_uses_bad_g": named_profile("bad_g", json!("ok_l"), "ok_l", "ok_l"),
+            }
+        }
+    }));
+    let c_start_g = s.add("Cruise start g_ok with bad default");
+    let c_add_def = s.add("Cruise add default bad global agent");
+    for id in [&c_start_g, &c_add_def] {
+        cruise_prepare(&s, id);
     }
-
-    write_cfg(Some(json!({ main_key.clone(): "missing" })));
-    let mut broken: Value =
-        serde_json::from_str(&fs::read_to_string(s.loop_file()).unwrap()).unwrap();
-    broken["supervisor"]
-        .as_object_mut()
-        .unwrap()
-        .remove("profiles");
-    s.write_loop_file(&broken.to_string());
-    let no_profiles = s.ok(&["config", "--show"], &[]);
-    let project_missing =
-        format!("- supervisor.projects.{main_key}: no profile named \"missing\"\n");
+    s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &c_start_g,
+            "--profile",
+            "g_ok",
+            "--parallel",
+            "2",
+        ],
+        &cruise_env,
+    );
+    let err_add_def = refuse(&["navigate", "cruise", &c_add_def], &cruise_env);
     assert!(
-        no_profiles.contains("- supervisor: no \"profiles\" key\n")
-            && no_profiles.contains(&project_missing),
-        "{no_profiles}"
+        err_add_def.contains(&format!("the loop file {global_path} is not valid:"))
+            && !err_add_def.contains(".blt/loop.json")
+            && err_add_def.contains("agent pi is not on PATH"),
+        "{err_add_def}"
     );
-    broken["supervisor"]
-        .as_object_mut()
-        .unwrap()
-        .insert("profiles".to_string(), json!([]));
-    s.write_loop_file(&broken.to_string());
-    let bad_profiles = s.ok(&["config", "--show"], &[]);
-    assert!(
-        bad_profiles.contains("- supervisor.profiles: not a JSON object\n")
-            && bad_profiles.contains(&project_missing),
-        "{bad_profiles}"
-    );
-
-    write_cfg(None);
-    let shown_plain = s.ok(&["config", "--show"], &[]);
-    assert!(
-        shown_plain.contains("\nProfile one (default for claude), rounds: 3\n")
-            && shown_plain.contains("\nProfile two, rounds: 3\n")
-            && !shown_plain.contains("project entry"),
-        "{shown_plain}"
-    );
-    let work_plain = s.add("Work plain");
-    assert_eq!(
-        profile_line(&s.ok(&["work", &work_plain], &CLAUDE_SESSION)),
-        "Profile: one (default for claude)"
-    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
 }
 
 #[cfg(unix)]
 #[test]
-fn loop_supervisor_projects_empty_profile_name() {
-    let s = two_profile_setup("supervisor-projects-empty");
-    let main_key = fs::canonicalize(&s.main)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let profiles = json!({
-        "": named_profile("a", json!("b"), "b", "a"),
-        "one": named_profile("a", json!("a"), "a", "a")
-    });
-    let mut value: Value = serde_json::from_str(&cruise_named_file(
-        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
-        profiles,
-        json!({"claude": "one"}),
-    ))
-    .unwrap();
-    value["invoke"] = json!("here");
-    value["supervisor"]["projects"] = json!({ main_key: "" });
-    s.write_loop_file(&value.to_string());
+fn loop_local_file_cruise_file_and_choice_across_changes() {
+    let s = two_profile_setup("local-loop-cruise-file-choice");
+    let local_path = s.main.join(".blt/loop.json");
+    let global_path = s.loop_file().to_string_lossy().into_owned();
+    let cruise_env = [
+        ("CLAUDECODE", "1"),
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let roles_of = |id: &str| fs::read_to_string(state_dir_of(&s, id).join("roles")).unwrap();
 
-    let shown = s.ok(&["config", "--show"], &[]);
-    assert!(
-        shown.contains("\nProblems: none\n")
-            && shown
-                .contains("\nProfile  (default for this project, from project entry), rounds: 3\n"),
-        "{shown}"
-    );
-
-    let work_id = s.add("Work empty project profile");
-    let out = s.ok(&["work", &work_id], &CLAUDE_SESSION);
-    let line = out
-        .lines()
-        .find(|line| line.starts_with("Profile: "))
-        .unwrap_or_else(|| panic!("no Profile line in:\n{out}"));
-    assert_eq!(line, "Profile:  (project entry)");
-    let stored = fs::read_to_string(state_dir_of(&s, &work_id).join("roles")).unwrap();
-    assert!(
-        stored.contains("profile=\n")
-            && stored.contains("why=project entry\n")
-            && stored.contains("dev\tcodex\tm-b\tlow\n"),
-        "{stored}"
-    );
-
-    let one_id = s.add("One empty project profile");
-    cruise_prepare(&s, &one_id);
-    s.ok(&["session", "one", &one_id, "dev"], &CLAUDE_SESSION);
-    let stored_one = fs::read_to_string(state_dir_of(&s, &one_id).join("roles")).unwrap();
-    assert!(
-        stored_one.contains("profile=\n")
-            && stored_one.contains("why=project entry\n")
-            && stored_one.contains("dev\tcodex\tm-b\tlow\n"),
-        "{stored_one}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn loop_receive_uses_project_entry_profile_and_default_for_other_project() {
-    let f = Fork::new("receive-projects");
-    f.receive_setup();
-    let owner_key = fs::canonicalize(&f.owner)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let make_file = |projects: Value| {
-        json!({
+    s.write_loop_file(
+        &json!({
             "supervisor": {
-                "default": {"claude": "one"},
-                "projects": projects,
+                "default": "same",
                 "agents": {
-                    "c": named_entry("claude", "m-c", "low"),
-                    "x": named_entry("codex", "m-x", "low")
+                    "a": named_entry("claude", "m-a", "low"),
+                    "b": named_entry("codex", "m-b", "low"),
                 },
                 "profiles": {
-                    "": {
-                        "designer": "x",
-                        "architect": "x",
-                        "dev": "x",
-                        "audit": {"lead": "x", "extra": []},
-                        "closer": "x"
-                    },
-                    "one": {
-                        "designer": "c",
-                        "architect": "c",
-                        "dev": "c",
-                        "audit": {"lead": "c", "extra": []},
-                        "closer": "c"
-                    },
-                    "two": {
-                        "designer": "x",
-                        "architect": "x",
-                        "dev": "x",
-                        "audit": {"lead": "x", "extra": []},
-                        "closer": "x"
-                    }
+                    "same": named_profile("a", json!("a"), "a", "a"),
+                    "g2": named_profile("a", json!("a"), "a", "a"),
                 }
             }
         })
-        .to_string()
-    };
-    let sha = f.pr_branch("work", |dir| {
-        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
-    });
-    f.write_pr(7, "work", &sha, true);
-    f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
-    fs::write(f.d.join("response-lead"), "Clean.\n\nVerdict: accepted\n").unwrap();
-
-    let reset_audit = || {
-        let _ = fs::remove_dir_all(f.d.join("agent-calls"));
-        let _ = fs::remove_dir_all(f.owner.join(".git/blt-loop-receive"));
-    };
-
-    f.receive_loop_file(&make_file(json!({ owner_key.clone(): "two" })));
-    let o = f.receive(&["receive", "7", "--audit-only"], None);
-    let out = String::from_utf8_lossy(&o.stdout).to_string();
-    let err = String::from_utf8_lossy(&o.stderr).to_string();
-    assert!(out.contains("Verdict: accepted\n"), "{out} {err}");
-    let calls = f.agent_calls();
-    assert!(
-        calls.iter().any(|call| call.0 == "codex") && !calls.iter().any(|call| call.0 == "claude"),
-        "{calls:?}"
+        .to_string(),
     );
 
-    reset_audit();
-    let mut cmd = f.receive_command(&["receive", "7", "--audit-only"]);
-    cmd.env_remove("CLAUDECODE");
-    let o_unknown = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
-    let out_unknown = String::from_utf8_lossy(&o_unknown.stdout).to_string();
-    let err_unknown = String::from_utf8_lossy(&o_unknown.stderr).to_string();
-    assert!(
-        out_unknown.contains("Verdict: accepted\n"),
-        "{out_unknown} {err_unknown}"
+    let b1 = s.add("Cruise switch global to local");
+    let b2 = s.add("Cruise add same local");
+    for id in [&b1, &b2] {
+        cruise_prepare(&s, id);
+    }
+    s.ok(&["navigate", "cruise", &b1, "--parallel", "3"], &cruise_env);
+    fs::write(
+        &local_path,
+        json!({
+            "supervisor": {
+                "default": "local_p",
+                "profiles": {
+                    "same": named_profile("b", json!("b"), "b", "b"),
+                    "local_p": named_profile("b", json!("b"), "b", "b"),
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    s.ok(
+        &["navigate", "cruise", &b1, "--profile", "local_p"],
+        &cruise_env,
     );
-    let calls_unknown = f.agent_calls();
+    let r1_local = roles_of(&b1);
     assert!(
-        calls_unknown.iter().any(|call| call.0 == "codex")
-            && !calls_unknown.iter().any(|call| call.0 == "claude"),
-        "{calls_unknown:?}"
+        r1_local.contains("profile=local_p\n")
+            && r1_local.contains("profile_local=1\n")
+            && r1_local.contains("file=.blt/loop.json\n"),
+        "{r1_local}"
     );
+    let out_b2 = s.ok(
+        &["navigate", "cruise", &b2, "--profile", "same"],
+        &cruise_env,
+    );
+    let r2 = roles_of(&b2);
+    assert!(
+        r2.contains("# choice profile same\n")
+            && r2.contains("profile_local=1\n")
+            && r2.contains("file=.blt/loop.json\n"),
+        "{r2}"
+    );
+    assert!(
+        out_b2
+            .lines()
+            .any(|line| line.contains(&b2) && line.contains("; profile same")),
+        "{out_b2}"
+    );
+    s.ok(&["navigate", "cruise", &b1, "--profile", "g2"], &cruise_env);
+    let r1_global = roles_of(&b1);
+    assert!(
+        r1_global.contains("profile=g2\n")
+            && !r1_global.contains("profile_local=1\n")
+            && r1_global.contains(&format!("file={global_path}\n")),
+        "{r1_global}"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
 
-    reset_audit();
-    f.receive_loop_file(&make_file(json!({ owner_key.clone(): "" })));
-    let o_empty = f.receive(&["receive", "7", "--audit-only"], None);
-    let out_empty = String::from_utf8_lossy(&o_empty.stdout).to_string();
-    let err_empty = String::from_utf8_lossy(&o_empty.stderr).to_string();
-    assert!(
-        out_empty.contains("Verdict: accepted\n"),
-        "{out_empty} {err_empty}"
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let b4 = s.add("Cruise start with global profile");
+    let b5 = s.add("Cruise add default local");
+    for id in [&b4, &b5] {
+        cruise_prepare(&s, id);
+    }
+    s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &b4,
+            "--profile",
+            "g2",
+            "--parallel",
+            "2",
+        ],
+        &cruise_env,
     );
-    let calls_empty = f.agent_calls();
+    s.ok(&["navigate", "cruise", &b5], &cruise_env);
+    let r5 = roles_of(&b5);
     assert!(
-        calls_empty.iter().any(|call| call.0 == "codex")
-            && !calls_empty.iter().any(|call| call.0 == "claude"),
-        "{calls_empty:?}"
+        r5.contains("profile=local_p\n")
+            && r5.contains("profile_local=1\n")
+            && r5.contains("file=.blt/loop.json\n"),
+        "{r5}"
     );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
 
-    reset_audit();
-    f.receive_loop_file(&make_file(json!({ "/no/such/other": "two" })));
-    let o_other = f.receive(&["receive", "7", "--audit-only"], None);
-    let out_other = String::from_utf8_lossy(&o_other.stdout).to_string();
-    let err_other = String::from_utf8_lossy(&o_other.stderr).to_string();
-    assert!(
-        out_other.contains("Verdict: accepted\n"),
-        "{out_other} {err_other}"
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    fs::write(
+        &local_path,
+        json!({
+            "supervisor": {
+                "default": "same",
+                "profiles": {
+                    "same": named_profile("b", json!("b"), "b", "b"),
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let b6 = s.add("Cruise start local same");
+    let b7 = s.add("Cruise add global same");
+    for id in [&b6, &b7] {
+        cruise_prepare(&s, id);
+    }
+    s.ok(&["navigate", "cruise", &b6, "--parallel", "2"], &cruise_env);
+    fs::remove_file(&local_path).unwrap();
+    let out_b7 = s.ok(
+        &["navigate", "cruise", &b7, "--profile", "same"],
+        &cruise_env,
     );
-    let calls_other = f.agent_calls();
+    let r7 = roles_of(&b7);
     assert!(
-        calls_other.iter().any(|call| call.0 == "claude")
-            && !calls_other.iter().any(|call| call.0 == "codex"),
-        "{calls_other:?}"
-    );
-
-    reset_audit();
-    let mut without_projects: Value = serde_json::from_str(&make_file(json!({}))).unwrap();
-    without_projects["supervisor"]
-        .as_object_mut()
-        .unwrap()
-        .remove("projects");
-    f.receive_loop_file(&without_projects.to_string());
-    let o_plain = f.receive(&["receive", "7", "--audit-only"], None);
-    let out_plain = String::from_utf8_lossy(&o_plain.stdout).to_string();
-    let err_plain = String::from_utf8_lossy(&o_plain.stderr).to_string();
-    assert!(
-        out_plain.contains("Verdict: accepted\n"),
-        "{out_plain} {err_plain}"
-    );
-    let calls_plain = f.agent_calls();
-    assert!(
-        calls_plain.iter().any(|call| call.0 == "claude")
-            && !calls_plain.iter().any(|call| call.0 == "codex"),
-        "{calls_plain:?}"
-    );
-
-    reset_audit();
-    let mut empty_default = without_projects.clone();
-    empty_default["supervisor"]["default"] = json!("");
-    f.receive_loop_file(&empty_default.to_string());
-    let o_empty_default = f.receive(&["receive", "7", "--audit-only"], None);
-    let out_empty_default = String::from_utf8_lossy(&o_empty_default.stdout).to_string();
-    let err_empty_default = String::from_utf8_lossy(&o_empty_default.stderr).to_string();
-    assert_eq!(
-        o_empty_default.status.code(),
-        Some(2),
-        "{out_empty_default} {err_empty_default}"
+        r7.contains("# choice profile same\n")
+            && !r7.contains("profile_local=1\n")
+            && r7.contains(&format!("file={global_path}\n")),
+        "{r7}"
     );
     assert!(
-        err_empty_default.contains("has no default profile for the agent claude"),
-        "{out_empty_default} {err_empty_default}"
+        out_b7
+            .lines()
+            .any(|line| line.contains(&b7) && line.contains("; profile same")),
+        "{out_b7}"
     );
-    assert!(f.agent_calls().is_empty(), "{:?}", f.agent_calls());
+    s.ok(&["navigate", "cruise", "stop"], &[]);
 }
 
 #[cfg(unix)]

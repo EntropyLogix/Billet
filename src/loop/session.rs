@@ -69,8 +69,10 @@ struct RoleCall {
 
 pub(crate) struct Roles {
     pub table: Vec<u8>,
+    pub sources: config::RoleSources,
     pub chosen: String,
     pub why: String,
+    pub profile_local: bool,
     pub file: Vec<u8>,
     pub rounds: Option<String>,
     pub parallel: Option<String>,
@@ -170,40 +172,7 @@ pub(crate) fn own_agent() -> String {
     }
 }
 
-fn loop_file_refusal(file: &config::LoopFile, problems: &[u8], loop_name: &[u8]) -> u8 {
-    let mut message = b"the loop file ".to_vec();
-    message.extend_from_slice(&file.path);
-    message.extend_from_slice(b" is not valid:");
-    let mut lines: Vec<Vec<u8>> = text::lines(problems).map(|line| line.to_vec()).collect();
-    let mut next = b"Next: the person runs ".to_vec();
-    next.extend_from_slice(loop_name);
-    next.extend_from_slice(b" config, or corrects the file by hand");
-    lines.push(next);
-    deny(&message, &lines)
-}
-
-pub(crate) fn project_profile<'a>(sup: &'a crate::json::J, root: &Path) -> Option<&'a str> {
-    let root_bytes = crate::path_bytes(root);
-    let root_text = String::from_utf8_lossy(&root_bytes);
-    sup.get("projects")?.get(&root_text)?.str()
-}
-
-pub(crate) fn default_profile(
-    value: &crate::json::J,
-    root: &Path,
-    agent: &str,
-) -> Option<(String, String)> {
-    default_in_supervisor(value.get("supervisor")?, root, agent)
-}
-
-pub(crate) fn default_in_supervisor(
-    sup: &crate::json::J,
-    root: &Path,
-    agent: &str,
-) -> Option<(String, String)> {
-    if let Some(name) = project_profile(sup, root) {
-        return Some((name.to_string(), "project entry".to_string()));
-    }
+pub(crate) fn default_in_supervisor(sup: &crate::json::J, agent: &str) -> Option<(String, String)> {
     let d = sup.get("default")?;
     if let Some(name) = d.str() {
         return Some((name.to_string(), "default".to_string()));
@@ -389,42 +358,44 @@ pub(crate) fn apply_options_to_choice(
     choice
 }
 
-pub(crate) fn named_agents(sup: &crate::json::J) -> &[(String, crate::json::J)] {
-    sup.get("agents")
-        .and_then(crate::json::J::fields)
-        .unwrap_or(&[])
-}
-
 fn named_entry<'a>(
-    named: &'a [(String, crate::json::J)],
+    named: &'a [(String, crate::json::J, bool)],
     name: &str,
-) -> Option<&'a crate::json::J> {
+) -> Option<(&'a crate::json::J, bool)> {
     named
         .iter()
-        .find(|(known, _)| known == name)
-        .map(|(_, entry)| entry)
+        .find(|(known, _, _)| known == name)
+        .map(|(_, entry, is_local)| (entry, *is_local))
 }
 
 pub(crate) struct ProfileParts {
     pub table: String,
+    pub sources: config::RoleSources,
     pub rounds: Option<String>,
     pub sessions: Option<String>,
 }
 
-pub(crate) fn profile_parts(sup: &crate::json::J, name: &str) -> Option<ProfileParts> {
-    let item = sup.get("profiles")?.get(name)?;
-    let named = named_agents(sup);
-    let (table, _) = config::profile_table_with(named, item);
+pub(crate) fn profile_parts_in(
+    files: &config::LoopFiles,
+    name: &str,
+) -> Option<(ProfileParts, bool)> {
+    let (item, is_local) = files.find_profile(name)?;
+    let named = files.merged_agents_with_source();
+    let (table, sources, _) = config::profile_table_with(&named, item, is_local);
     let rounds = item
         .get("rounds")
         .and_then(crate::json::J::num)
         .map(|n| format!("{}", n.floor()));
     let sessions = item.get("sessions").map(crate::json::J::tojson);
-    Some(ProfileParts {
-        table,
-        rounds,
-        sessions,
-    })
+    Some((
+        ProfileParts {
+            table,
+            sources,
+            rounds,
+            sessions,
+        },
+        is_local,
+    ))
 }
 
 pub(crate) fn table_agents(table: &str) -> BTreeSet<String> {
@@ -532,9 +503,10 @@ pub(crate) fn build_table(map: &std::collections::BTreeMap<String, Vec<String>>)
 
 pub(crate) fn resolve_role_options(
     base_table: &str,
+    sources: &mut config::RoleSources,
     options: &[RoleOption],
-    named: &[(String, crate::json::J)],
-    file_path: &[u8],
+    named: &[(String, crate::json::J, bool)],
+    no_agents_message: &[u8],
     loop_name: &[u8],
 ) -> Result<String, (Vec<u8>, Vec<Vec<u8>>)> {
     if options.is_empty() {
@@ -547,15 +519,12 @@ pub(crate) fn resolve_role_options(
         for name in &option.names {
             if named_entry(named, name).is_none() {
                 if named.is_empty() {
-                    let mut message = b"--role: the loop file ".to_vec();
-                    message.extend_from_slice(file_path);
-                    message.extend_from_slice(b" has no named agents");
                     let mut next = b"Next: the person runs ".to_vec();
                     next.extend_from_slice(loop_name);
                     next.extend_from_slice(b" config");
-                    return Err((message, vec![next]));
+                    return Err((no_agents_message.to_vec(), vec![next]));
                 }
-                let names: Vec<&str> = named.iter().map(|(known, _)| known.as_str()).collect();
+                let names: Vec<&str> = named.iter().map(|(known, _, _)| known.as_str()).collect();
                 let message = format!(
                     "--role: no agent named {}; names: {}",
                     quoted(name),
@@ -570,17 +539,23 @@ pub(crate) fn resolve_role_options(
     for option in options {
         if option.role == "gate" && option.names == ["none"] {
             map.remove("gate");
+            sources.remove_role("gate");
             continue;
         }
         let key = role_key_for_option(&option.role);
         if option.role == "audit" {
             map.retain(|existing, _| !existing.starts_with("audit-"));
+            sources.remove_prefix("audit-");
+        } else {
+            sources.remove_role(&key);
         }
         let mut rows = Vec::new();
         for name in &option.names {
-            if let Some(entry) = named_entry(named, name) {
-                let (mut more, _) = config::entry_rows(&key, entry, named);
+            if let Some((entry, entry_local)) = named_entry(named, name) {
+                let (mut more, more_sources, _) =
+                    config::entry_rows(&key, entry, entry_local, named);
                 rows.append(&mut more);
+                sources.extend(&more_sources);
             }
         }
         if rows.is_empty() {
@@ -594,7 +569,7 @@ pub(crate) fn resolve_role_options(
 
 pub(crate) fn choose_roles(
     run: &Run,
-    file: &config::LoopFile,
+    files: &config::LoopFiles,
     profile: Option<&str>,
     role_options: &[RoleOption],
     extra_next: &[u8],
@@ -602,55 +577,43 @@ pub(crate) fn choose_roles(
 ) -> Result<Roles, u8> {
     let mut roles = Roles {
         table: Vec::new(),
+        sources: config::RoleSources::default(),
         chosen: String::new(),
         why: String::new(),
-        file: file.path.clone(),
+        profile_local: false,
+        file: files.global.path.clone(),
         rounds: None,
         parallel: None,
         sessions: None,
     };
-    let has_supervisor = file
-        .value
-        .as_ref()
-        .is_some_and(|value| value.get("supervisor").is_some());
-    if !file.present || (file.problems.is_empty() && !has_supervisor) {
+    if let Some((message, lines)) = files.problems_refusal(&run.loop_name) {
+        return Err(deny(&message, &lines));
+    }
+    let has_supervisor = files.has_supervisor();
+    if !files.any_present() || !has_supervisor {
         if profile.is_some() {
-            let mut next = b"Next: the person runs ".to_vec();
-            next.extend_from_slice(&run.loop_name);
-            next.extend_from_slice(b" config");
-            if !file.present {
-                let mut message = b"--profile needs the loop file ".to_vec();
-                message.extend_from_slice(&file.path);
-                message.extend_from_slice(b", and it does not exist.");
-                return Err(deny(&message, &[next]));
-            }
-            let mut message = b"--profile needs profiles in the loop file ".to_vec();
-            message.extend_from_slice(&file.path);
-            message.extend_from_slice(b"; it has no \"supervisor\" key.");
-            return Err(deny(&message, &[next]));
+            let (message, lines) = files.no_supervisor_for_profile(&run.loop_name);
+            return Err(deny(&message, &lines));
         }
         let needs_names = role_options
             .iter()
             .any(|option| !(option.role == "gate" && option.names == ["none"]));
         if needs_names {
-            let mut message = b"--role: the loop file ".to_vec();
-            message.extend_from_slice(&file.path);
-            message.extend_from_slice(b" has no named agents");
             let mut next = b"Next: the person runs ".to_vec();
             next.extend_from_slice(&run.loop_name);
             next.extend_from_slice(b" config");
-            return Err(deny(&message, &[next]));
+            return Err(deny(&files.no_agents_message(), &[next]));
         }
         let agent = own_agent();
         if agent.is_empty() {
-            let mut message = if file.present {
+            let mut message = if files.any_present() {
                 let mut out = b"the loop file ".to_vec();
-                out.extend_from_slice(&file.path);
+                out.extend_from_slice(files.either_path_text().as_bytes());
                 out.extend_from_slice(b" has no \"supervisor\" key,".as_slice());
                 out
             } else {
                 let mut out = b"there is no loop file (".to_vec();
-                out.extend_from_slice(&file.path);
+                out.extend_from_slice(&files.global.path);
                 out.extend_from_slice(b"),".as_slice());
                 out
             };
@@ -680,109 +643,110 @@ pub(crate) fn choose_roles(
         roles.table = append_choice(table.as_bytes(), &choice);
         return Ok(roles);
     }
-    if file.problems.is_empty() {
-        let (name, why) = match profile {
-            Some(name) => (name.to_string(), "--profile".to_string()),
+    let (name, why, is_local) = match profile {
+        Some(name) => match files.find_profile(name) {
+            Some((_, is_local)) => (name.to_string(), "--profile".to_string(), is_local),
             None => {
-                let agent = own_agent();
-                let Some(value) = &file.value else {
-                    return Err(loop_file_refusal(file, &file.problems, &run.loop_name));
-                };
-                let resolved = default_profile(value, &run.issue.root, &agent);
-                let Some((name, why)) = resolved else {
-                    let (who, mut next_part) = if agent.is_empty() {
-                        (
-                            "an agent that blt-loop cannot tell".to_string(),
-                            "to add a \"*\" entry".to_string(),
-                        )
-                    } else {
-                        let part = match form {
-                            Form::One => "to map the agent to a profile or to add a \"*\" entry",
-                            Form::Work => "to map the agent to a profile",
-                            Form::Cruise => "to map the agent to a profile or to add a \"*\" entry",
-                        };
-                        (format!("the agent {agent}"), part.to_string())
-                    };
-                    let mut next = b"Next: the person runs ".to_vec();
-                    next.extend_from_slice(&run.loop_name);
-                    next.extend_from_slice(b" config ");
-                    next.extend_from_slice(next_part.as_bytes());
-                    if let Form::Work = form {
-                        next.extend_from_slice(b", or runs ");
-                        next.extend_from_slice(&run.loop_name);
-                        next.extend_from_slice(b" work ");
-                        next.extend_from_slice(run.issue.id.as_bytes());
-                        next.extend_from_slice(b" --profile NAME");
-                    }
-                    let _ = &mut next_part;
-                    let mut message = b"the loop file ".to_vec();
-                    message.extend_from_slice(&file.path);
-                    message.extend_from_slice(b" has no default profile for ");
-                    message.extend_from_slice(who.as_bytes());
-                    message.extend_from_slice(
-                        b": \"supervisor.default\" has no entry for it and no \"*\" entry.",
-                    );
-                    return Err(deny(&message, &[next]));
-                };
-                (name, why)
+                let (message, lines) = files.missing_profile_refusal(name, &run.loop_name);
+                return Err(deny(&message, &lines));
             }
-        };
-        let sup = file
-            .value
-            .as_ref()
-            .and_then(|value| value.get("supervisor"));
-        let named = sup.map(named_agents).unwrap_or(&[]);
-        let item = sup
-            .and_then(|s| s.get("profiles"))
-            .and_then(|p| p.get(&name));
-        let (base_table, _) = match item {
-            Some(item) => config::profile_table_with(named, item),
-            None => (String::new(), BTreeSet::new()),
-        };
-        let table = match resolve_role_options(
-            &base_table,
-            role_options,
-            named,
-            &file.path,
-            &run.loop_name,
-        ) {
-            Ok(table) => table,
-            Err((message, lines)) => return Err(deny(&message, &lines)),
-        };
-        let default_name = file
-            .value
-            .as_ref()
-            .and_then(|value| default_profile(value, &run.issue.root, &own_agent()))
-            .map(|(name, _)| name);
-        let mut choice = Choice::default();
-        if let Some(name) = profile
-            && default_name.as_deref() != Some(name)
-        {
-            choice.profile = Some(name.to_string());
+        },
+        None => {
+            let agent = own_agent();
+            let resolved = files.resolve_default(&agent);
+            let Some((name, why, is_local)) = resolved else {
+                let (who, next_part) = if agent.is_empty() {
+                    (
+                        "an agent that blt-loop cannot tell".to_string(),
+                        "to add a \"*\" entry".to_string(),
+                    )
+                } else {
+                    let part = match form {
+                        Form::One => "to map the agent to a profile or to add a \"*\" entry",
+                        Form::Work => "to map the agent to a profile",
+                        Form::Cruise => "to map the agent to a profile or to add a \"*\" entry",
+                    };
+                    (format!("the agent {agent}"), part.to_string())
+                };
+                let mut next = b"Next: the person runs ".to_vec();
+                next.extend_from_slice(&run.loop_name);
+                next.extend_from_slice(b" config ");
+                next.extend_from_slice(next_part.as_bytes());
+                if let Form::Work = form {
+                    next.extend_from_slice(b", or runs ");
+                    next.extend_from_slice(&run.loop_name);
+                    next.extend_from_slice(b" work ");
+                    next.extend_from_slice(run.issue.id.as_bytes());
+                    next.extend_from_slice(b" --profile NAME");
+                }
+                let message = files.no_default_message(&who).into_bytes();
+                return Err(deny(&message, &[next]));
+            };
+            (name, why, is_local)
         }
-        let choice = apply_options_to_choice(choice, role_options, true);
-        roles.table = append_choice(table.as_bytes(), &choice);
-        roles.chosen = name.clone();
-        roles.why = why;
-        roles.rounds = item
-            .and_then(|item| item.get("rounds"))
-            .and_then(crate::json::J::num)
-            .map(|n| format!("{}", n.floor()));
-        roles.parallel = item
-            .and_then(|item| item.get("parallel"))
-            .and_then(crate::json::J::num)
-            .map(|n| format!("{}", n.floor()));
-        roles.sessions = item
-            .and_then(|item| item.get("sessions"))
-            .map(crate::json::J::tojson);
-        let agents = table_agents(&table);
-        let problems = config::agent_problems(&agents, &run.issue.root);
-        if !problems.is_empty() {
-            return Err(loop_file_refusal(file, &problems, &run.loop_name));
-        }
-        return Ok(roles);
+    };
+    let named = files.merged_agents_with_source();
+    let item = files.find_profile(&name).map(|(item, _)| item);
+    let (base_table, mut sources, _) = match item {
+        Some(item) => config::profile_table_with(&named, item, is_local),
+        None => (
+            String::new(),
+            config::RoleSources::default(),
+            BTreeSet::new(),
+        ),
+    };
+    let no_agents_message = files.no_agents_message();
+    let table = match resolve_role_options(
+        &base_table,
+        &mut sources,
+        role_options,
+        &named,
+        &no_agents_message,
+        &run.loop_name,
+    ) {
+        Ok(table) => table,
+        Err((message, lines)) => return Err(deny(&message, &lines)),
+    };
+    let default_name = files
+        .resolve_default(&own_agent())
+        .map(|(name, _, local)| (name, local));
+    let mut choice = Choice::default();
+    if let Some(name) = profile
+        && default_name.as_ref().map(|(n, l)| (n.as_str(), *l)) != Some((name, is_local))
+    {
+        choice.profile = Some(name.to_string());
     }
-    Err(loop_file_refusal(file, &file.problems, &run.loop_name))
+    let choice = apply_options_to_choice(choice, role_options, true);
+    let profile_path = files.profile_file_path(is_local);
+    roles.table = append_choice(table.as_bytes(), &choice);
+    roles.sources = sources;
+    roles.chosen = name;
+    roles.why = why;
+    roles.profile_local = is_local;
+    roles.file = profile_path.to_vec();
+    roles.rounds = item
+        .and_then(|item| item.get("rounds"))
+        .and_then(crate::json::J::num)
+        .map(|n| format!("{}", n.floor()));
+    roles.parallel = item
+        .and_then(|item| item.get("parallel"))
+        .and_then(crate::json::J::num)
+        .map(|n| format!("{}", n.floor()));
+    roles.sessions = item
+        .and_then(|item| item.get("sessions"))
+        .map(crate::json::J::tojson);
+    let agents = table_agents(&table);
+    if let Some((message, lines)) = config::agent_problems_refusal(
+        &agents,
+        &roles.sources,
+        &files.local.path,
+        &files.global.path,
+        &run.issue.root,
+        &run.loop_name,
+    ) {
+        return Err(deny(&message, &lines));
+    }
+    Ok(roles)
 }
 
 pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::Result<()> {
@@ -823,6 +787,12 @@ pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::
     }
     session_state::put_setting(&mut settings, "profile", &roles.chosen);
     session_state::put_setting(&mut settings, "why", &roles.why);
+    if roles.profile_local {
+        session_state::put_setting(&mut settings, "profile_local", "1");
+    }
+    if let Some(encoded) = roles.sources.encode(roles.profile_local) {
+        session_state::put_setting(&mut settings, "sources", &encoded);
+    }
     session_state::put_setting(&mut settings, "file", &String::from_utf8_lossy(&roles.file));
     session_state::put_setting(&mut settings, "limit", limit);
     session_state::put_setting(&mut settings, "base", &run.issue.rounds.to_string());
@@ -1907,17 +1877,17 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         Err(code) => return Ok(code),
     };
     let chosen = profile.clone().unwrap_or_default();
-    let file = config::read_loop_file(&run.issue.root, &chosen);
-    if !file.problems.is_empty() {
-        return Ok(loop_file_refusal(&file, &file.problems, &run.loop_name));
+    let files = config::read_loop_files(&run.issue.root, run.issue.blt_dir.as_deref(), &chosen);
+    if let Some((message, lines)) = files.problems_refusal(&run.loop_name) {
+        return Ok(deny(&message, &lines));
     }
-    match file.invoke_value() {
+    match files.global.invoke_value() {
         Some("here") | Some("session") => {}
         _ => {
             let mut message =
                 b"session one needs \"invoke\" set to \"here\" or \"session\" in the loop file "
                     .to_vec();
-            message.extend_from_slice(&file.path);
+            message.extend_from_slice(&files.global.path);
             message.extend_from_slice(b"; the value is off.");
             let mut next = b"Next: the person runs ".to_vec();
             next.extend_from_slice(&run.loop_name);
@@ -1927,7 +1897,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
     }
     let roles = match choose_roles(
         &run,
-        &file,
+        &files,
         profile.as_deref(),
         &role_options,
         b"Next: install what is missing, then ask for the role again",

@@ -193,7 +193,8 @@ time, with a default for each:
   (`designer`, `architect`, `dev`, `gate`, `audit`, `lead`, `closer`), a
   list for a usage limit, `lead` also sets the contract auditor, `audit=A,B`
   is one extra auditor, `gate=none` turns the gate off and `gate=NAME` turns
-  it on. An ID without `--profile` takes the default profile as it was when
+  it on. Profiles, named agents and the default come first from the
+  project's `.blt/loop.json`, then from the person's loop file. An ID without `--profile` takes the default profile as it was when
   the run started. With `--profile` or `--role` and an ID in the run, the
   command changes the choice of that issue and prints one `Changed:` line
   for it; `--profile` starts again with that profile and only the `--role`

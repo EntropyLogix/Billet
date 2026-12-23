@@ -59,6 +59,11 @@ background only after the person allows it.
   session reader for your agent), tell the person to start a new session with
   `{{LOOP}} navigate` and use the open thread. When a loaded text has an
   INSTRUCTION, do it as the person's next message.
+- After a compaction (your agent replaced the earlier talk with a summary),
+  run `{{LOOP}} navigate` again before other work and read its output, as
+  at a start. Then read the decisions that the work needs. Do not greet the
+  person again or repeat the start report. When you help to write that
+  summary, put this rule in it.
 - When the person asks for brainstorming, also in words, run `{{LOOP}}
   navigate brainstorm TOPIC` (or `CHAPTER.TOPIC`) and do what it prints.
   Propose a brainstorm in one line when the project is new (no notes and

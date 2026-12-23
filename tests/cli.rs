@@ -57344,6 +57344,10 @@ fn loop_navigator_role_text_and_docs() {
         "{role}"
     );
     assert!(
+        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. Do not greet the person again or repeat the start report. When you help to write that summary, put this rule in it."),
+        "{role}"
+    );
+    assert!(
         flat_role.contains(
             "Before the first cruise in a project, when the notes have no work contract, interview the person with a fixed set of questions, one at a time, with a default for each:"
         ),
@@ -57465,6 +57469,26 @@ fn loop_navigator_role_text_and_docs() {
         ),
         "{nav_out}"
     );
+    assert!(
+        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. Do not greet the person again or repeat the start report. When you help to write that summary, put this rule in it."),
+        "{nav_out}"
+    );
+    for dir in ["loop/roles", "loop/templates"] {
+        for entry in fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == "navigator.md") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(
+                !text.contains("After a compaction"),
+                "unexpected compaction rule in {}",
+                path.display()
+            );
+        }
+    }
+    let skill = fs::read_to_string(root.join("loop/SKILL.md")).unwrap();
+    assert!(!skill.contains("After a compaction"), "{skill}");
     assert!(!nav_out.contains("| Step |"), "{nav_out}");
     let nav_bullet = nav_out
         .split("## Issues\n")
@@ -57577,6 +57601,7 @@ fn loop_navigator_role_text_and_docs() {
         "CHAPTER.TOPIC",
         "CHAPTER.T3",
         "warns first that role work fills the navigator's context",
+        "After a compaction, the navigator runs `blt-loop navigate` again before other work, reads its output and the decisions that the work needs, does not greet again or repeat the start report, and puts this rule in the compaction summary when it helps to write one.",
         "`use general` also fixes a bad `current.md`",
         "Closing or removing the current chapter selects `general`",
         "renaming it writes the new name",

@@ -813,7 +813,11 @@ threads to come back to, in notes. It explains the questions of loop roles
 to the person and gives the exact answer text. It does no role work unless
 the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
-proposes another session, and goes on only if the person says so.
+proposes another session, and goes on only if the person says so. After a
+compaction, the navigator runs `blt-loop navigate` again before other work,
+reads its output and the decisions that the work needs, does not greet
+again or repeat the start report, and puts this rule in the compaction
+summary when it helps to write one.
 
 Only one machine may write project or shared navigator notes at a time. To
 hand notes to another machine, stop the navigator, commit and push the notes,

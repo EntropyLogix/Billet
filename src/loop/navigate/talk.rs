@@ -3304,7 +3304,7 @@ mod tests {
 
     fn day_file_of(dir: &Path, sid: &str) -> PathBuf {
         let (day, _) = local(epoch_of(&at(1)).unwrap());
-        dir.join(format!("talks/{day}-claude-{sid}.md"))
+        dir.join("talks").join(format!("{day}-claude-{sid}.md"))
     }
 
     #[test]

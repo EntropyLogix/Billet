@@ -89185,6 +89185,37 @@ fn start_run_at(s: &Supervised, program: &Path, mode: &str, id: &str, marker: &P
 }
 
 #[cfg(unix)]
+fn run_held_at_launch(
+    s: &Supervised,
+    program: &Path,
+    mode: &str,
+    id: &str,
+    while_held: impl FnOnce(),
+) {
+    let gate = s.root.join("launch-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_string_lossy().into_owned();
+    let mut env = vec![("BLT_LOOP_TEST_LAUNCH_GATE", gate_text.as_str())];
+    let args: Vec<&str> = if mode == "work" {
+        vec!["work", id]
+    } else {
+        env.push(("BLT_LOOP_WAIT", "1"));
+        vec!["navigate", "cruise", id]
+    };
+    let child = s
+        .command_at(program, &args, &env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_path(&gate.join("ready"), "engine held before launch");
+    loop_checked_ok(child.wait_with_output().unwrap(), &args);
+    assert!(!s.root.join("cruise-calls").exists());
+    while_held();
+    fs::write(gate.join("open"), b"1\n").unwrap();
+}
+
+#[cfg(unix)]
 fn run_over(s: &Supervised, mode: &str, id: &str) -> String {
     if mode == "work" {
         work_wait_until(s, id, |out| out.contains("Run ended: "))
@@ -89227,10 +89258,9 @@ fn assert_engine_replaced_program_starts_roles(mode: &str) {
     let id = s.add("Install same version");
     cruise_prepare(&s, &id);
     let copy = install_copy(&s);
-    let marker = s.root.join("launch-paused");
-    start_run_at(&s, &copy, mode, &id, &marker, "");
-    wait_for_path(&marker, "launch pause");
-    replace_program_by_rename(&copy, None);
+    run_held_at_launch(&s, &copy, mode, &id, || {
+        replace_program_by_rename(&copy, None)
+    });
     let calls = s.root.join("cruise-calls");
     let state = state_dir_of(&s, &id);
     wait_until("dev started or failed stop", || {
@@ -89271,13 +89301,13 @@ fn assert_engine_stops_on_program(
     let id = s.add("Install other program");
     cruise_prepare(&s, &id);
     let copy = install_copy(&s);
-    let marker = s.root.join("launch-paused");
-    start_run_at(&s, &copy, mode, &id, &marker, "");
-    wait_for_path(&marker, "launch pause");
     let pid_file = engine_pid_file(&s, mode, &id);
-    wait_for_path(&pid_file, "engine pid");
-    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
-    replace(&copy);
+    let mut pid = String::new();
+    run_held_at_launch(&s, &copy, mode, &id, || {
+        wait_for_path(&pid_file, "engine pid");
+        pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
+        replace(&copy);
+    });
     let state = state_dir_of(&s, &id);
     wait_for_path(&state.join("stop"), "failed stop");
     let stop = fs::read_to_string(state.join("stop")).unwrap();

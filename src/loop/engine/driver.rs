@@ -749,6 +749,7 @@ impl Driver {
     }
 
     fn pause_before_launch(&self) {
+        engine::pause_at_gate("BLT_LOOP_TEST_LAUNCH_GATE");
         let Some(path) = std::env::var_os("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE") else {
             return;
         };

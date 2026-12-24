@@ -877,7 +877,9 @@ up to about 9 minutes, prints every event since the last call, the
 `Next:` says `run blt-loop navigate cruise again`, or `answer each stop
 above, then run ... again`, or `none` at the end of the run. A run that
 ended with events not yet read prints them and the end lines once, then is
-gone. `--parallel`, `--rounds` and `--allow-peak` on a running run are
+gone. With no cruise run, it says `no cruise runs in this project.` When a
+channel is set, `Next:` is `blt-loop navigate inbox --wait`. `--parallel`,
+`--rounds` and `--allow-peak` on a running run are
 refused. `--profile` and `--role` apply only to the IDs of the same command,
 when a run starts and when IDs are added to a running run. The default
 profile of the run comes from the [search order](#supervisor) for the

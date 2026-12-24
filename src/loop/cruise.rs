@@ -484,6 +484,20 @@ fn wait_gone(prefix: &[u8]) -> io::Result<u8> {
     Ok(0)
 }
 
+fn no_run_refusal(root: &Path, loop_name: &[u8]) -> u8 {
+    let message = b"no cruise runs in this project.";
+    if matches!(
+        crate::navigate::channel_dir_for_root(root, loop_name),
+        crate::navigate::SharedDir::Ready(_)
+    ) {
+        let mut next = b"Next: ".to_vec();
+        next.extend_from_slice(loop_name);
+        next.extend_from_slice(b" navigate inbox --wait");
+        return deny(message, &[next]);
+    }
+    deny(message, &[])
+}
+
 fn wake_return(
     root: &Path,
     blt_dir: Option<&[u8]>,
@@ -2385,7 +2399,7 @@ fn attempt(
         );
     }
     if options.ids.is_empty() {
-        return crate::refuse(USAGE, None);
+        return Ok(no_run_refusal(root, loop_name));
     }
     let project = config::read_project(root, blt_dir);
     if !project.problems.is_empty() {

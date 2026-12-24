@@ -70924,11 +70924,12 @@ fn loop_engine_cruise_add_options_and_ended_read() {
         "{ended}"
     );
     assert!(ended.ends_with("Next: none\n"), "{ended}");
-    let usage = s.run(&["navigate", "cruise"], &[]);
-    assert_eq!(
-        String::from_utf8_lossy(&usage.stderr),
-        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...]\n"
-    );
+    let gone = s.run(&["navigate", "cruise"], &[]);
+    assert_eq!(gone.status.code(), Some(2), "{gone:?}");
+    assert!(gone.stdout.is_empty(), "{gone:?}");
+    let err = String::from_utf8_lossy(&gone.stderr);
+    assert_eq!(err, "blt-loop: no cruise runs in this project.\n");
+    assert!(!err.contains("usage:"), "{err}");
 }
 
 #[cfg(unix)]
@@ -87900,6 +87901,24 @@ fn loop_cruise_without_wait_keeps_the_wait_variable() {
         "{out}"
     );
     s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_no_run_says_no_cruise_with_and_without_channel() {
+    let (s, _id) = wait_setup("cruise-no-run-message", ONE_DEV);
+    let args = ["navigate", "cruise", "--wait"];
+    let without = s.refused(&args, &[], "no cruise runs in this project.");
+    assert_eq!(without, "blt-loop: no cruise runs in this project.\n");
+    assert!(!without.contains("usage:"), "{without}");
+    let channel = s.root.join("no-run-channel");
+    s.ok(&["navigate", "channel", channel.to_str().unwrap()], &[]);
+    let with = s.refused(&args, &[], "no cruise runs in this project.");
+    assert_eq!(
+        with,
+        "blt-loop: no cruise runs in this project.\nNext: blt-loop navigate inbox --wait\n"
+    );
+    assert!(!with.contains("usage:"), "{with}");
 }
 
 #[cfg(unix)]

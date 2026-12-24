@@ -170,6 +170,17 @@ ends with a `Next:` line. The name check is best effort; the person who picks
 the alias owns any conflict it cannot see. Without `--alias`, no alias skill
 is installed.
 
+Installing while a run of `blt-loop work ID` or `blt-loop navigate cruise` goes on:
+each role the engine starts uses the program at the path where the engine
+started, after a check of its version. With the same version, the run goes on.
+With another version (or no program, or no version line), the engine starts no
+role, makes a `failed` stop with a `Reason:` line and ends; the run is not
+ended. Run `blt-loop answer ID ANSWER --reason TEXT` with `again` (or `blt-loop work ID`,
+or a navigator command) to start a new engine with the new program. Roles that already run
+end as usual, and the new engine takes their results. macOS behaves as Linux.
+On Windows a running program cannot be replaced, so the install fails while an
+engine runs; stop the run first.
+
 Every release on GitHub carries `blt` for macOS (arm64 and x86_64), Linux
 (x86_64 and arm64, statically linked), and Windows (x86_64 and arm64) with a
 `SHA256SUMS` file. Pushing a `v*`

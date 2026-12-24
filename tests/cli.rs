@@ -23198,11 +23198,16 @@ fn loop_work_engine_saves_a_real_failed_launch_after_info() {
     assert_eq!(first_stop["kind"], "failed", "{first_stop}");
     assert_eq!(first_stop["role"], "dev", "{first_stop}");
     assert_eq!(first_stop["round"], "01", "{first_stop}");
-    assert_eq!(
-        first_stop["lines"],
-        serde_json::json!(["Log: none"]),
+    let lines = first_stop["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2, "{first_stop}");
+    assert!(
+        lines[0]
+            .as_str()
+            .unwrap()
+            .starts_with("Reason: cannot start "),
         "{first_stop}"
     );
+    assert_eq!(lines[1], "Log: none", "{first_stop}");
     fs::write(done_gate.join("open"), b"1\n").unwrap();
     wait_for_path(
         &state.join("sessions/01/engine_done"),
@@ -88401,4 +88406,507 @@ fn loop_cruise_wait_without_a_stop_calls_blt_only_a_few_times() {
     assert!(calls.lines().count() <= 4, "{calls}");
     open_gate(&s);
     s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+fn install_copy(s: &Supervised) -> PathBuf {
+    let dir = s.root.join("installed");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("blt-loop");
+    fs::copy(loop_binary(), &path).unwrap();
+    fs::canonicalize(&path).unwrap()
+}
+
+#[cfg(unix)]
+fn replace_program_by_rename(path: &Path, script: Option<&str>) {
+    let fresh = path.with_file_name("blt-loop.new");
+    match script {
+        Some(text) => write_script(&fresh, text),
+        None => {
+            fs::copy(loop_binary(), &fresh).unwrap();
+        }
+    }
+    fs::rename(&fresh, path).unwrap();
+}
+
+#[cfg(unix)]
+fn run_at(s: &Supervised, program: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let out = s.command_at(program, args, env).output().unwrap();
+    loop_checked_ok(out, args)
+}
+
+#[cfg(unix)]
+fn start_run_at(s: &Supervised, program: &Path, mode: &str, id: &str, marker: &Path, gate: &str) {
+    let marker_text = marker.to_string_lossy().into_owned();
+    let mut env = vec![("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", marker_text.as_str())];
+    if !gate.is_empty() {
+        env.push(("CRUISE_GATE", gate));
+    }
+    if mode == "work" {
+        run_at(s, program, &["work", id], &env);
+    } else {
+        env.push(("BLT_LOOP_WAIT", "1"));
+        run_at(s, program, &["navigate", "cruise", id], &env);
+    }
+}
+
+#[cfg(unix)]
+fn run_over(s: &Supervised, mode: &str, id: &str) -> String {
+    if mode == "work" {
+        work_wait_until(s, id, |out| out.contains("Run ended: "))
+    } else {
+        let mut all = String::new();
+        wait_until("cruise run ended", || {
+            all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+            all.contains("Run ended: ")
+        });
+        all
+    }
+}
+
+#[cfg(unix)]
+fn engine_pid_file(s: &Supervised, mode: &str, id: &str) -> PathBuf {
+    if mode == "work" {
+        state_dir_of(s, id).join("driver.pid")
+    } else {
+        cruise_dir(s).join("driver.pid")
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[cfg(unix)]
+fn assert_engine_replaced_program_starts_roles(mode: &str) {
+    let s = cruise_setup(
+        &format!("engine-install-same-{mode}"),
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Install same version");
+    cruise_prepare(&s, &id);
+    let copy = install_copy(&s);
+    let marker = s.root.join("launch-paused");
+    start_run_at(&s, &copy, mode, &id, &marker, "");
+    wait_for_path(&marker, "launch pause");
+    replace_program_by_rename(&copy, None);
+    let calls = s.root.join("cruise-calls");
+    let state = state_dir_of(&s, &id);
+    wait_until("dev started or failed stop", || {
+        calls.is_file() || state.join("stop").is_file()
+    });
+    let stop = fs::read_to_string(state.join("stop")).unwrap_or_default();
+    assert!(!stop.contains("failed"), "{stop}");
+    assert!(calls.is_file());
+    let ended = run_over(&s, mode, &id);
+    assert!(ended.contains("Run ended: 1 issue: 1 closed"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_starts_next_role_after_install_of_same_version() {
+    assert_engine_replaced_program_starts_roles("work");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_starts_next_role_after_install_of_same_version() {
+    assert_engine_replaced_program_starts_roles("cruise");
+}
+
+#[cfg(unix)]
+fn assert_engine_stops_on_program(
+    mode: &str,
+    label: &str,
+    replace: impl FnOnce(&Path),
+    reason: impl FnOnce(&Path) -> String,
+    start_again: bool,
+) {
+    let s = cruise_setup(
+        &format!("engine-install-{label}-{mode}"),
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Install other program");
+    cruise_prepare(&s, &id);
+    let copy = install_copy(&s);
+    let marker = s.root.join("launch-paused");
+    start_run_at(&s, &copy, mode, &id, &marker, "");
+    wait_for_path(&marker, "launch pause");
+    let pid_file = engine_pid_file(&s, mode, &id);
+    wait_for_path(&pid_file, "engine pid");
+    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
+    replace(&copy);
+    let state = state_dir_of(&s, &id);
+    wait_for_path(&state.join("stop"), "failed stop");
+    let stop = fs::read_to_string(state.join("stop")).unwrap();
+    let expected = format!("Reason: {}", reason(&copy));
+    let reason_at = stop
+        .find(&expected)
+        .unwrap_or_else(|| panic!("{expected}: {stop}"));
+    assert!(stop.contains("\"kind\":\"failed\""), "{stop}");
+    assert!(stop[reason_at..].contains("\"Log: none\""), "{stop}");
+    wait_until("engine ended", || !process_alive(&pid));
+    assert!(!state_dir_of(&s, &id).join("end").exists());
+    assert!(!cruise_dir(&s).join("end").exists());
+    let run = fs::read_to_string(state.join("run")).unwrap_or_default();
+    assert!(!run.contains("state=ended"), "{run}");
+    assert!(!s.root.join("cruise-calls").exists());
+    if start_again {
+        replace_program_by_rename(&copy, None);
+        run_at(
+            &s,
+            &copy,
+            &["answer", &id, "again", "--reason", "new program"],
+            &[],
+        );
+        let calls = s.root.join("cruise-calls");
+        wait_for_path(&calls, "dev started by the new engine");
+        let ended = run_over(&s, mode, &id);
+        assert!(ended.contains("Run ended: 1 issue: 1 closed"), "{ended}");
+    }
+}
+
+#[cfg(unix)]
+fn assert_other_version_stops_engine(mode: &str) {
+    assert_engine_stops_on_program(
+        mode,
+        "other",
+        |copy| replace_program_by_rename(copy, Some("#!/bin/sh\necho 'blt-loop 0.0.0'\n")),
+        |copy| {
+            format!(
+                "blt-loop at {} is version 0.0.0; this engine is version {}. Start the run again to use version 0.0.0.",
+                copy.display(),
+                env!("CARGO_PKG_VERSION")
+            )
+        },
+        true,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_stops_on_other_version_after_install() {
+    assert_other_version_stops_engine("work");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stops_on_other_version_after_install() {
+    assert_other_version_stops_engine("cruise");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_stops_when_program_is_missing() {
+    for mode in ["work", "cruise"] {
+        assert_engine_stops_on_program(
+            mode,
+            "missing",
+            |copy| fs::remove_file(copy).unwrap(),
+            |copy| format!("blt-loop at {} is missing.", copy.display()),
+            false,
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_stops_when_program_gives_no_version() {
+    for mode in ["work", "cruise"] {
+        assert_engine_stops_on_program(
+            mode,
+            "noversion",
+            |copy| replace_program_by_rename(copy, Some("#!/bin/sh\necho hello\n")),
+            |copy| format!("blt-loop at {} gives no version.", copy.display()),
+            false,
+        );
+    }
+}
+
+#[cfg(unix)]
+fn assert_running_role_ends_after_install(mode: &str, role: &str) {
+    let s = cruise_setup(
+        &format!("engine-install-running-{role}-{mode}"),
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Install while a role runs");
+    cruise_prepare(&s, &id);
+    let copy = install_copy(&s);
+    let marker = s.root.join("launch-paused");
+    start_run_at(&s, &copy, mode, &id, &marker, role);
+    let calls = s.root.join("cruise-calls");
+    wait_until("gated role started", || {
+        fs::read_to_string(&calls).is_ok_and(|text| text.contains(&format!("{role} ")))
+    });
+    replace_program_by_rename(&copy, None);
+    open_gate(&s);
+    let ended = run_over(&s, mode, &id);
+    assert!(ended.contains("Run ended: 1 issue: 1 closed"), "{ended}");
+    assert!(!ended.contains(": failed"), "{ended}");
+    if role == "closer" {
+        let sessions = state_dir_of(&s, &id).join("sessions");
+        let results: Vec<String> = fs::read_dir(&sessions)
+            .unwrap()
+            .filter_map(|entry| fs::read_to_string(entry.unwrap().path().join("result")).ok())
+            .collect();
+        assert!(
+            results.iter().any(|text| text.starts_with("Commit: ")),
+            "{results:?}"
+        );
+        assert!(
+            !results
+                .iter()
+                .any(|text| text.starts_with("Not committed: ")),
+            "{results:?}"
+        );
+        assert!(
+            !results.iter().any(|text| text.contains("version")),
+            "{results:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_takes_result_of_role_that_ran_during_install() {
+    assert_running_role_ends_after_install("work", "dev");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_takes_result_of_role_that_ran_during_install() {
+    assert_running_role_ends_after_install("cruise", "dev");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_closer_commits_after_install() {
+    assert_running_role_ends_after_install("work", "closer");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_closer_commits_after_install() {
+    assert_running_role_ends_after_install("cruise", "closer");
+}
+
+#[cfg(unix)]
+fn assert_closer_does_not_commit_with_other_version(mode: &str) {
+    let s = cruise_setup(
+        &format!("engine-install-closer-other-{mode}"),
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Install other version while the closer runs");
+    cruise_prepare(&s, &id);
+    let copy = install_copy(&s);
+    let marker = s.root.join("launch-paused");
+    start_run_at(&s, &copy, mode, &id, &marker, "closer");
+    let calls = s.root.join("cruise-calls");
+    wait_until("gated closer started", || {
+        fs::read_to_string(&calls).is_ok_and(|text| text.contains("closer "))
+    });
+    let log = s.root.join("program-calls");
+    replace_program_by_rename(&copy, Some(&logging_other_version_script(&log)));
+    open_gate(&s);
+    let sessions = state_dir_of(&s, &id).join("sessions");
+    let mut results = Vec::new();
+    wait_until("closer result", || {
+        results = fs::read_dir(&sessions)
+            .map(|dir| {
+                dir.filter_map(|entry| {
+                    fs::read_to_string(entry.unwrap().path().join("result")).ok()
+                })
+                .collect()
+            })
+            .unwrap_or_default();
+        results
+            .iter()
+            .any(|text: &String| text.starts_with("Not committed: "))
+    });
+    let expected = format!(
+        "Not committed: blt-loop at {} is version 0.0.0; this engine is version {}. Start the run again to use version 0.0.0.",
+        copy.display(),
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(
+        results.iter().any(|text| text.starts_with(&expected)),
+        "{results:?}"
+    );
+    assert!(
+        !results.iter().any(|text| text.starts_with("Commit: ")),
+        "{results:?}"
+    );
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.lines().all(|line| !line.contains("_commit")),
+        "{calls}"
+    );
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&s.main)
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&status.stdout).trim().is_empty(),
+        "work tree changes were committed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_closer_does_not_commit_with_other_version_after_install() {
+    assert_closer_does_not_commit_with_other_version("work");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_closer_does_not_commit_with_other_version_after_install() {
+    assert_closer_does_not_commit_with_other_version("cruise");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_failed_stop_names_a_start_failure_that_is_not_the_program() {
+    let s = cruise_setup(
+        "engine-reason-other",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Start fails for another reason");
+    cruise_prepare(&s, &id);
+    let name = s.main.file_name().unwrap().to_string_lossy().into_owned();
+    fs::write(s.main.with_file_name(format!("{name}-b1")), b"in the way\n").unwrap();
+    s.ok(&["work", &id], &[]);
+    let state = state_dir_of(&s, &id);
+    wait_for_path(&state.join("stop"), "failed stop");
+    let stop = fs::read_to_string(state.join("stop")).unwrap();
+    let reason_at = stop.find("Reason: ").unwrap_or_else(|| panic!("{stop}"));
+    let log_at = stop.find("Log: none").unwrap_or_else(|| panic!("{stop}"));
+    assert!(reason_at < log_at, "{stop}");
+    assert!(!stop.contains("the session wrote no log"), "{stop}");
+}
+
+#[cfg(unix)]
+fn logging_other_version_script(log: &Path) -> String {
+    format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\necho 'blt-loop 0.0.0'\n",
+        log.display()
+    )
+}
+
+#[cfg(unix)]
+fn assert_never_called_with_dev(log: &Path) {
+    let calls = fs::read_to_string(log).unwrap_or_default();
+    assert!(
+        calls.lines().all(|line| !line.starts_with("dev ")),
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+fn assert_engine_does_not_call_other_program_with_dev(mode: &str) {
+    let s = cruise_setup(
+        &format!("engine-prepare-gate-{mode}"),
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Install during dev preparation");
+    cruise_prepare(&s, &id);
+    let copy = install_copy(&s);
+    let gate = s.root.join("dev-prepare-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = [("BLT_LOOP_TEST_DEV_PREPARE_GATE", gate_text.as_str())];
+    if mode == "work" {
+        run_at(&s, &copy, &["work", &id], &env);
+    } else {
+        let env = [
+            ("BLT_LOOP_TEST_DEV_PREPARE_GATE", gate_text.as_str()),
+            ("BLT_LOOP_WAIT", "1"),
+        ];
+        run_at(&s, &copy, &["navigate", "cruise", &id], &env);
+    }
+    wait_for_path(&gate.join("ready"), "dev prepare gate");
+    let pid_file = engine_pid_file(&s, mode, &id);
+    wait_for_path(&pid_file, "engine pid");
+    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
+    let log = s.root.join("program-calls");
+    replace_program_by_rename(&copy, Some(&logging_other_version_script(&log)));
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let state = state_dir_of(&s, &id);
+    wait_for_path(&state.join("stop"), "failed stop");
+    let stop = fs::read_to_string(state.join("stop")).unwrap();
+    let expected = format!(
+        "Reason: blt-loop at {} is version 0.0.0; this engine is version {}. Start the run again to use version 0.0.0.",
+        copy.display(),
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(stop.contains(&expected), "{stop}");
+    wait_until("engine ended", || !process_alive(&pid));
+    assert_never_called_with_dev(&log);
+    assert!(!s.root.join("cruise-calls").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_does_not_call_other_version_with_dev() {
+    assert_engine_does_not_call_other_program_with_dev("work");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_does_not_call_other_version_with_dev() {
+    assert_engine_does_not_call_other_program_with_dev("cruise");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_start_refuses_when_program_has_another_version() {
+    let s = cruise_setup(
+        "session-start-other-version",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Manual start");
+    cruise_prepare(&s, &id);
+    let copy = install_copy(&s);
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
+    let gate = s.root.join("dev-prepare-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let args = ["session", "start", id.as_str(), "dev"];
+    let mut command = s.command_at(
+        &copy,
+        &args,
+        &[("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text)],
+    );
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_path(&gate.join("ready"), "dev prepare gate");
+    let log = s.root.join("program-calls");
+    replace_program_by_rename(&copy, Some(&logging_other_version_script(&log)));
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_never_called_with_dev(&log);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let expected = format!(
+        "blt-loop: blt-loop at {} is version 0.0.0; this engine is version {}. Start the run again to use version 0.0.0.\n",
+        copy.display(),
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(err.starts_with(&expected), "{err}");
 }

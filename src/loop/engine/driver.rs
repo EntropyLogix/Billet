@@ -13,6 +13,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+const NO_START_REASON: &str = "the session wrote no log and no exit code.";
+
 struct IssueState {
     id: String,
     issue: Issue,
@@ -30,6 +32,7 @@ struct Driver {
     parallel: usize,
     allow_peak: bool,
     issues: Vec<IssueState>,
+    retired: bool,
 }
 
 #[derive(Debug)]
@@ -81,6 +84,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                     issue,
                     queue_ids: Vec::new(),
                 }],
+                retired: false,
             }
         }
         b"cruise" => {
@@ -122,6 +126,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 parallel,
                 allow_peak,
                 issues: Vec::new(),
+                retired: false,
             }
         }
         _ => return Ok(2),
@@ -141,7 +146,7 @@ impl Driver {
                     Err(error) => return Err(error),
                 },
             };
-            if ended {
+            if ended || self.retired {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -190,6 +195,9 @@ impl Driver {
         }
         let events = engine::work_events_path(&state);
         self.drive_issue(0, &events)?;
+        if self.retired {
+            return Ok(false);
+        }
         let state = SessionState::new(&self.issues[0].issue);
         if self.issue_terminal(&state) && state.run_kind() != "work" {
             return Ok(true);
@@ -292,6 +300,9 @@ impl Driver {
             }
             if self.issue_has_running(&state) {
                 self.start_due_extras(idx, &events)?;
+                if self.retired {
+                    return Ok(false);
+                }
                 continue;
             }
             if engine::answer_path(&state).is_file() {
@@ -306,6 +317,9 @@ impl Driver {
                 continue;
             }
             self.drive_issue(idx, &events)?;
+            if self.retired {
+                return Ok(false);
+            }
             let issue = self.issues[idx].issue.clone();
             let after = SessionState::new(&issue);
             let now_active = self.issue_active_place(&issue, &after)?;
@@ -349,6 +363,9 @@ impl Driver {
                 continue;
             }
             self.drive_issue(idx, &events)?;
+            if self.retired {
+                return Ok(false);
+            }
             let issue = self.issues[idx].issue.clone();
             let after = SessionState::new(&issue);
             if self.issue_active_place(&issue, &after)? {
@@ -1034,7 +1051,10 @@ impl Driver {
                     "failed",
                     "",
                     &round,
-                    vec!["Log: none".to_string()],
+                    vec![
+                        format!("Reason: {NO_START_REASON}"),
+                        "Log: none".to_string(),
+                    ],
                     &["again", "stop"],
                 );
                 stop.role = Some(role.clone());
@@ -1725,6 +1745,49 @@ impl Driver {
         self.stop_issue(issue, state, events, &stop)
     }
 
+    fn failed_start_stop(
+        &mut self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        role_key: &str,
+        round: &str,
+        reason: &str,
+    ) -> io::Result<()> {
+        let mut stop = engine::answer_stop(
+            issue,
+            &self.loop_name,
+            "failed",
+            "",
+            round,
+            vec![format!("Reason: {reason}"), "Log: none".to_string()],
+            &["again", "stop"],
+        );
+        stop.role = Some(role_key.to_string());
+        self.add_closer_rework_guidance(issue, &mut stop);
+        self.stop_issue(issue, state, events, &stop)?;
+        if session::process::check_program(&self.self_path).is_err() {
+            self.retired = true;
+        }
+        Ok(())
+    }
+
+    fn program_changed(
+        &mut self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        role_key: &str,
+        round: &str,
+    ) -> io::Result<bool> {
+        let Err(reason) = session::process::check_program(&self.self_path) else {
+            return Ok(false);
+        };
+        self.failed_start_stop(issue, state, events, role_key, round, &reason)?;
+        self.retired = true;
+        Ok(true)
+    }
+
     fn stop_issue(
         &self,
         issue: &Issue,
@@ -2121,7 +2184,7 @@ impl Driver {
         let waiting_key = format!("waiting-agent-{role_key}-{round}");
         let in_run_key = format!("in-run-{role_key}-{round}");
         loop {
-            if settings.is_empty() {
+            if settings.is_empty() || self.retired {
                 return Ok(false);
             }
             let (chosen, setting) = match self
@@ -2135,6 +2198,9 @@ impl Driver {
                     return Ok(false);
                 }
             };
+            if self.program_changed(&issue, &state, events, role_key, &round)? {
+                return Ok(false);
+            }
             let notes_before = note_count(&issue.notes, role_key);
             let extra_number = role_key.strip_prefix("audit-").map(str::to_string);
             let self_path = self.self_path.clone();
@@ -2147,6 +2213,7 @@ impl Driver {
                 None
             };
             let history_before = issue.history.lines().count();
+            session::take_start_reason();
             let prepared = match session::prepare_engine_role(
                 &mut run,
                 role_key,
@@ -2189,18 +2256,16 @@ impl Driver {
                         let _ = close_lock::release_run(&fresh.root, &fresh.id);
                         return Ok(false);
                     }
-                    let mut stop = engine::answer_stop(
+                    let reason =
+                        session::take_start_reason().unwrap_or_else(|| NO_START_REASON.to_string());
+                    self.failed_start_stop(
                         &fresh,
-                        &self.loop_name,
-                        "failed",
-                        "",
+                        &fresh_state,
+                        events,
+                        role_key,
                         &round,
-                        vec!["Log: none".to_string()],
-                        &["again", "stop"],
-                    );
-                    stop.role = Some(role_key.to_string());
-                    self.add_closer_rework_guidance(&fresh, &mut stop);
-                    self.stop_issue(&fresh, &fresh_state, events, &stop)?;
+                        &reason,
+                    )?;
                     return Ok(false);
                 }
             };
@@ -2232,6 +2297,11 @@ impl Driver {
                 )?;
             }
             self.pause_before_launch();
+            if self.program_changed(&fresh, &fresh_state, events, role_key, &round)? {
+                drop(guard);
+                return Ok(false);
+            }
+            session::take_start_reason();
             let started = match session::launch_engine_role(&run, &prepared) {
                 Ok(Ok(started)) => started,
                 Ok(Err(_)) | Err(_) => {
@@ -2263,18 +2333,16 @@ impl Driver {
                     } else {
                         (fresh, fresh_state)
                     };
-                    let mut stop = engine::answer_stop(
+                    let reason =
+                        session::take_start_reason().unwrap_or_else(|| NO_START_REASON.to_string());
+                    self.failed_start_stop(
                         &fresh,
-                        &self.loop_name,
-                        "failed",
-                        "",
+                        &fresh_state,
+                        events,
+                        role_key,
                         &round,
-                        vec!["Log: none".to_string()],
-                        &["again", "stop"],
-                    );
-                    stop.role = Some(role_key.to_string());
-                    self.add_closer_rework_guidance(&fresh, &mut stop);
-                    self.stop_issue(&fresh, &fresh_state, events, &stop)?;
+                        &reason,
+                    )?;
                     for dir in fresh_state.session_dirs() {
                         if !engine::session_is_foreign(&fresh_state, &dir)
                             && session_state::session_failed_start(&dir)

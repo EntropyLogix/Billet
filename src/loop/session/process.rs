@@ -491,14 +491,45 @@ fn wait_ready(mut child: Child, pid_file: &Path) -> io::Result<u32> {
     Err(io::Error::other("session process did not start"))
 }
 
+pub(crate) fn check_program(path: &Path) -> Result<(), String> {
+    let shown = String::from_utf8_lossy(&crate::path_bytes(path)).into_owned();
+    let output = match Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(format!("blt-loop at {shown} is missing."));
+        }
+        Err(_) => return Ok(()),
+    };
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let Some(found) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("blt-loop "))
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+    else {
+        return Err(format!("blt-loop at {shown} gives no version."));
+    };
+    let own = env!("CARGO_PKG_VERSION");
+    if found == own {
+        return Ok(());
+    }
+    Err(format!(
+        "blt-loop at {shown} is version {found}; this engine is version {own}. Start the run again to use version {found}."
+    ))
+}
+
 pub(crate) fn detach(
     args: &[OsString],
     cwd: &Path,
     pid_file: &Path,
     blt_dir: Option<&[u8]>,
 ) -> io::Result<u32> {
-    let exe = env::current_exe()?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(crate::start_path()?);
     cmd.args(args)
         .current_dir(crate::paths::plain(cwd).as_ref())
         .stdin(Stdio::null())

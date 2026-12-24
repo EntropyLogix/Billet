@@ -102,8 +102,17 @@ fn on_path(name: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     None
 }
 
+static START_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 fn self_path() -> io::Result<PathBuf> {
     env::current_exe().and_then(paths::canonical)
+}
+
+pub(crate) fn start_path() -> io::Result<PathBuf> {
+    START_PATH
+        .get()
+        .cloned()
+        .ok_or_else(|| io::Error::other("no start path"))
 }
 
 fn quote(value: &[u8], literal: bool) -> Vec<u8> {
@@ -206,6 +215,7 @@ fn run() -> io::Result<u8> {
         Ok(path) => path,
         Err(_) => return Ok(2),
     };
+    let _ = START_PATH.set(self_path.clone());
     if !internal {
         version::warn(&self_path);
     }

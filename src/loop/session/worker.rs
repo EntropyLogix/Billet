@@ -167,16 +167,21 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     if value(&info, "role").as_deref() == Some("closer") && !state.question_pending(&root, &dir) {
         let issue_id = field(&info, "id");
         if !issue_id.is_empty() {
-            let program = env::current_exe()?;
+            let program = crate::start_path()?;
             let call_args = vec![
                 OsString::from("session"),
                 OsString::from("_commit"),
                 os_from_bytes(&issue_id),
                 dir.clone().into_os_string(),
             ];
-            if let Ok((commit_status, commit_out)) =
-                process::run_captured(&program, &call_args, &root, &[])
-            {
+            let committed = match process::check_program(&program) {
+                Ok(()) => process::run_captured(&program, &call_args, &root, &[]).ok(),
+                Err(reason) => {
+                    let _ = fs::write(dir.join("result"), format!("Not committed: {reason}\n"));
+                    None
+                }
+            };
+            if let Some((commit_status, commit_out)) = committed {
                 let line = if commit_status == 0 {
                     text::lines(&commit_out)
                         .rfind(|line| {

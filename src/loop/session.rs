@@ -85,7 +85,25 @@ pub(crate) enum Form {
     Cruise,
 }
 
+static START_REASON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn note_start_reason(text: &str) {
+    if let Ok(mut reason) = START_REASON.lock()
+        && reason.is_none()
+    {
+        *reason = Some(text.to_string());
+    }
+}
+
+pub(crate) fn take_start_reason() -> Option<String> {
+    START_REASON
+        .lock()
+        .ok()
+        .and_then(|mut reason| reason.take())
+}
+
 fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
+    note_start_reason(String::from_utf8_lossy(message).trim_end());
     close::refuse_lines(message, lines)
 }
 
@@ -1202,7 +1220,11 @@ fn prepare_dev(run: &mut Run, key: &str, prepare_run: Option<&str>) -> Result<()
         None
     };
     crate::engine::pause_at_gate("BLT_LOOP_TEST_DEV_PREPARE_GATE");
-    let program = env::current_exe().map_err(|_| 2u8)?;
+    let program = crate::start_path().map_err(|_| 2u8)?;
+    if let Err(reason) = process::check_program(&program) {
+        return Err(refuse_next(run, reason.as_bytes()));
+    }
+    let program_path = program.clone();
     let mut cmd = std::process::Command::new(program);
     cmd.arg("dev")
         .arg(&run.issue.id)
@@ -1220,7 +1242,13 @@ fn prepare_dev(run: &mut Run, key: &str, prepare_run: Option<&str>) -> Result<()
     }
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(_) => return Err(2),
+        Err(error) => {
+            note_start_reason(&format!(
+                "cannot start {}: {error}",
+                String::from_utf8_lossy(&path_bytes(&program_path))
+            ));
+            return Err(2);
+        }
     };
     let mut captured = Vec::new();
     if let Some(mut err) = child.stderr.take() {
@@ -1230,6 +1258,12 @@ fn prepare_dev(run: &mut Run, key: &str, prepare_run: Option<&str>) -> Result<()
     drop(lock);
     if !ok {
         let lines: Vec<Vec<u8>> = text::lines(&captured).map(|line| line.to_vec()).collect();
+        if let Some(first) = lines
+            .iter()
+            .find_map(|line| line.strip_prefix(b"blt-loop: "))
+        {
+            note_start_reason(String::from_utf8_lossy(first).trim_end());
+        }
         return Err(deny(
             b"blt-loop could not prepare the developer session:",
             &lines,
@@ -1306,9 +1340,16 @@ pub(crate) fn launch_engine_role(
     run: &Run,
     prepared: &PreparedEngineRole,
 ) -> io::Result<Result<EngineRole, u8>> {
-    let launched = match launch_session(run, &prepared.role_call)? {
-        Ok(launched) => launched,
-        Err(code) => return Ok(Err(code)),
+    let launched = match launch_session(run, &prepared.role_call) {
+        Ok(Ok(launched)) => launched,
+        Ok(Err(code)) => return Ok(Err(code)),
+        Err(error) => {
+            let shown = crate::start_path()
+                .map(|path| String::from_utf8_lossy(&path_bytes(&path)).into_owned())
+                .unwrap_or_default();
+            note_start_reason(&format!("cannot start {shown}: {error}"));
+            return Err(error);
+        }
     };
     let _ = launched.dir;
     Ok(Ok(EngineRole {
@@ -1571,6 +1612,10 @@ fn launch_session_at(
 }
 
 fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
+    let own = crate::start_path()?;
+    if let Err(reason) = process::check_program(&own) {
+        return Ok(refuse_next(run, reason.as_bytes()));
+    }
     let mut out = io::stdout().lock();
     writeln!(
         out,
@@ -1779,6 +1824,9 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
         }
         None => {}
     }
+    if let Err(reason) = process::check_program(self_path) {
+        return Ok(refuse_next(&run, reason.as_bytes()));
+    }
     let limits = run.state().session_limits();
     if limits.is_empty() {
         if let Err(code) = prepare_dev(&mut run, &role_call.key, None) {
@@ -1941,6 +1989,9 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
             )
             .as_bytes(),
         ));
+    }
+    if let Err(reason) = process::check_program(self_path) {
+        return Ok(refuse_next(&run, reason.as_bytes()));
     }
     let limits = session_state::SessionLimits::parse(roles.sessions.as_deref().unwrap_or_default());
     if limits.is_empty() {

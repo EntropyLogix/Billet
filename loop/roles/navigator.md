@@ -78,7 +78,9 @@ the person for none.
   output. When that is not clear (for example after `--day`, with days
   before and after it), ask which days.
 - After a compaction (your agent replaced the earlier talk with a summary),
-  run `{{LOOP}} navigate load --days 2` and read the file it names, whole,
+  run `{{LOOP}} navigate load --days 1` when the newest day in
+  `{{LOOP}} navigate load --list` is 60 KB or more, else
+  `{{LOOP}} navigate load --days 2`, and read the file it names, whole,
   before your next answer and before other work. Then read the decisions
   that the work needs. The talk goes on: you decide what to tell the
   person. When you help to write that summary, put this rule in it.

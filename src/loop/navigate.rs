@@ -16,6 +16,7 @@ use crate::json::J;
 use crate::{os_from_bytes, path_bytes, quote};
 use batch::{AtPath, Batch, Failed, LoopPin, Scope};
 use model::{Chapter, Meta};
+use std::cell::RefCell;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -750,7 +751,21 @@ struct Nav {
     meta: Option<Meta>,
     shared: bool,
     quiet: bool,
+    captured: RefCell<Option<Capture>>,
 }
+
+#[derive(Default)]
+struct Capture {
+    out: Vec<u8>,
+    tail: usize,
+}
+
+fn chars(bytes: &[u8]) -> usize {
+    String::from_utf8_lossy(bytes).chars().count()
+}
+
+const LONG_OUTPUT: usize = 25_000;
+const LONG_LINE: &[u8] = b"The output is long. When your tool shows only a part of it, read the whole output from the file that your tool names, before other work.\n";
 
 fn not_made(path: &[u8], nav: &Nav) -> u8 {
     nav.deny_msg(&[
@@ -1362,7 +1377,52 @@ impl Nav {
     }
 
     fn emit(&self, bytes: &[u8]) {
-        let _ = io::stdout().write_all(bytes);
+        let _ = self.emit_checked(bytes);
+    }
+
+    fn emit_checked(&self, bytes: &[u8]) -> io::Result<()> {
+        if let Some(capture) = self.captured.borrow_mut().as_mut() {
+            capture.out.extend_from_slice(bytes);
+            return Ok(());
+        }
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(bytes)?;
+        stdout.flush()
+    }
+
+    fn add_tail(&self, bytes: &[u8]) {
+        if let Some(capture) = self.captured.borrow_mut().as_mut() {
+            capture.tail += chars(bytes);
+        }
+    }
+
+    fn emit_before_tail(&self, bytes: &[u8]) -> io::Result<()> {
+        let Some(capture) = self.captured.borrow_mut().take() else {
+            return self.emit_checked(bytes);
+        };
+        let mut out = Vec::new();
+        if chars(&capture.out) + chars(bytes) + capture.tail > LONG_OUTPUT {
+            out.extend_from_slice(LONG_LINE);
+        }
+        out.extend_from_slice(&capture.out);
+        out.extend_from_slice(bytes);
+        self.emit_checked(&out)
+    }
+
+    fn long_first(&mut self, tail: &[u8], run: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        *self.captured.borrow_mut() = Some(Capture {
+            out: Vec::new(),
+            tail: chars(tail),
+        });
+        let result = run(self);
+        let Some(capture) = self.captured.borrow_mut().take() else {
+            return result;
+        };
+        if result.is_ok() && chars(&capture.out) > LONG_OUTPUT {
+            self.emit(LONG_LINE);
+        }
+        self.emit(&capture.out);
+        result
     }
 
     pub(super) fn commits_on(&self) -> bool {
@@ -1382,12 +1442,12 @@ impl Nav {
             }
             return;
         }
-        self.status_line();
+        self.emit(&self.status_text());
     }
 
-    fn status_line(&self) {
+    fn status_text(&self) -> Vec<u8> {
         let Ok(mut probe) = issue::command("git", &self.root_path) else {
-            return;
+            return Vec::new();
         };
         let inside = probe
             .arg("-C")
@@ -1399,10 +1459,10 @@ impl Nav {
             .status()
             .is_ok_and(|s| s.success());
         if !inside {
-            return;
+            return Vec::new();
         }
         let Ok(mut cmd) = issue::command("git", &self.root_path) else {
-            return;
+            return Vec::new();
         };
         let output = cmd
             .env("GIT_OPTIONAL_LOCKS", "0")
@@ -1447,15 +1507,16 @@ impl Nav {
             .stderr(Stdio::null())
             .output();
         let Ok(output) = output else {
-            return;
+            return Vec::new();
         };
         let parts: Vec<&[u8]> = records(&output.stdout)
             .into_iter()
             .map(|line| line.get(3..).unwrap_or_default())
             .collect();
-        if !parts.is_empty() {
-            self.emit(&cat(&[b"Not committed: ", &parts.join(&b", "[..]), b"\n"]));
+        if parts.is_empty() {
+            return Vec::new();
         }
+        cat(&[b"Not committed: ", &parts.join(&b", "[..]), b"\n"])
     }
 
     fn notes_read_failed(&self, path: &[u8]) -> u8 {
@@ -2266,11 +2327,15 @@ impl Nav {
     }
 
     fn start(&mut self) -> R<()> {
-        self.register_start();
-        self.print_start()?;
-        self.mark_notes_seen();
-        if let Some(id) = transcripts::current_session_id() {
-            transcripts::mark_start(&self.root_path, &id);
+        let other = self.register_start();
+        self.long_first(b"", |nav| {
+            if let Some(line) = &other {
+                nav.emit(line.as_bytes());
+            }
+            nav.print_start()
+        })?;
+        if other.is_none() {
+            self.mark_notes_seen();
         }
         Ok(())
     }
@@ -2393,9 +2458,7 @@ impl Nav {
                     wait_cmd,
                 ]));
             }
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(&out)?;
-            stdout.flush()?;
+            self.emit_before_tail(&out)?;
             Ok((true, ()))
         })
         .map_err(|error| self.channel_failed(error))?;
@@ -2726,10 +2789,14 @@ impl Nav {
         self.emit(&self.render(ROLE.as_bytes()));
         self.emit(b"\n");
         self.print_shared_start()?;
+        let status = if is_dir(&self.dir) {
+            self.status_text()
+        } else {
+            Vec::new()
+        };
+        self.add_tail(&status);
         self.print_channel_start()?;
-        if is_dir(&self.dir) {
-            self.status_line();
-        }
+        self.emit(&status);
         Ok(())
     }
 
@@ -3010,6 +3077,7 @@ fn load_nav(
         meta: None,
         shared: false,
         quiet: false,
+        captured: RefCell::new(None),
     };
     let entry = nav
         .loop_file
@@ -3339,6 +3407,7 @@ mod tests {
             meta: None,
             shared: false,
             quiet: false,
+            captured: RefCell::new(None),
         }
     }
 

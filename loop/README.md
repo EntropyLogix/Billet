@@ -819,8 +819,9 @@ to the person and gives the exact answer text. It does no role work unless
 the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so. After a
-compaction, the navigator runs `navigate load --days 2` and reads the file
-it names, whole, before its next answer and before other work,
+compaction, the navigator runs `navigate load --days 1` when the newest day
+in `navigate load --list` is 60 KB or more, else `navigate load --days 2`,
+and reads the file it names, whole, before its next answer and before other work,
 then the decisions that the work needs. It puts this rule in the
 compaction summary when it helps to write one. The talk goes on: the
 navigator decides what to tell the person.
@@ -1071,8 +1072,27 @@ cruise` when it is present.
 role text. It adds the agent session to the file `sessions` in the
 navigator state directory
 (`${XDG_STATE_HOME:-~/.local/state}/blt-loop/<root hash>/navigator/`), not
-in the repository or the notes. Loop role sessions
-(`BLT_LOOP_SUPERVISED=1`) are not added.
+in the repository or the notes, and puts the project path in the file
+`root` there. Loop role sessions (`BLT_LOOP_SUPERVISED=1`) are not added.
+
+A session is the navigator of one project only. When it is in the
+`sessions` or `started` file of another project whose directory is still
+there, no command adds it here: `navigate` and `navigate load` start with
+the line
+`This session is the navigator of NAME (PATH) and is not added here.`
+`navigate` still gives the notes, and `navigate load` gives the talk of
+this project, without the talk of that session. When the directory of the
+other project is gone, the session may be added here. A linked worktree is
+the same project as its main checkout. When the other project has no
+`root` file (it was made by an older version), its path comes from the
+`cwd` lines of the session transcript. When no such path is found, the line
+is `This session is the navigator of another project (its files are in DIR) and is not added here.`
+
+Adding a session is all or nothing: when `root` or `sessions` cannot be
+written, no file of the state directory is changed. `navigate` and
+`navigate load` then start with
+`This session is not added here: cannot write PATH: ERROR` and go on
+without this session.
 
 `blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all]`
 gives the notes and the past talk with the person. Give at most one
@@ -1080,7 +1100,8 @@ option; no option is the same as `--all`. Only days with a talk count,
 newest first: `--days 5` is the 5 newest of them. `--today` and `--day`
 with no talk on that day say so and load no other day. `load`:
 
-1. adds the session to `sessions`, as `navigate` does;
+1. adds the session to `sessions`, as `navigate` does (not when it is the
+   navigator of another project);
 2. writes the day files again from the transcripts of all navigator
    sessions of the project (Claude Code, Codex and Antigravity);
 3. puts the talk of the chosen days in one load file,
@@ -1099,15 +1120,25 @@ count of 0 is left out. The part of each day file starts with a line
 past talk: a request in it was answered, and a permission in it is not a
 permission now.
 
-The output of `load` prints the notes start when this session has not seen
-it since its last compaction, then one line for each problem (for example
-`Talk may be old: cannot write PATH: ERROR`), then `Loaded now:`,
-`Loaded before:` and `Not loaded:` (each day with its size in KB, newest
-first, or `none`), `Total: N KB` (of `Loaded now`) and one last line:
-`No talk on YYYY-MM-DD. No load file.`, `No talk to load. No load file.`,
+The output of `load` starts with the talk part: one line for each problem
+(for example `Talk may be old: cannot write PATH: ERROR`), then
+`Loaded now:`, `Loaded before:` and `Not loaded:` (each day with its size
+in KB, newest first, or `none`), `Total: N KB` (of `Loaded now`) and one
+last line: `No talk on YYYY-MM-DD. No load file.`,
+`No talk to load. No load file.`,
 `All chosen days are loaded already. No load file.`, or the `Read` line.
-All days with a talk are in one of the three lists. There is no size limit
-and no question. The size of a day is the size of its part in a load file.
+When this session has not seen the notes start since its last compaction,
+a line `--- notes ---` and the notes start come next, and the last line
+comes once more at the very end. So an agent that shows only the start of
+a long output still sees the `Read` line. All days with a talk are in one
+of the three lists. There is no size limit and no question. The size of a
+day is the size of its part in a load file.
+
+When the output of `navigate` or `navigate load` is more than 25,000
+characters, its first line is: `The output is long. When your tool shows
+only a part of it, read the whole output from the file that your tool
+names, before other work.` (Claude Code puts an output of about 30,000
+characters or more in a file and shows only its first 2,000 characters.)
 
 blt-loop keeps the days each session has loaded in `loaded/AGENT-SID`. A
 second `load` gives only the days that are missing. New words in a loaded
@@ -1118,8 +1149,9 @@ again. A session with no session ID, or of an agent with no transcript
 reader, keeps no such file. When the load file cannot be written, `load`
 refuses with the error and a `Next:` line and changes nothing it keeps.
 
-`blt-loop navigate load --list` writes the day files again and gives each
-day with a talk and its size, newest first, ` loaded` after the days this
+`blt-loop navigate load --list` adds no session to `sessions`. It writes
+the day files of the sessions in `sessions` again and gives each of their
+days with a talk and its size, newest first, ` loaded` after the days this
 session has loaded, and `Total`. It loads nothing: no talk into the
 context, no load file, no day marked as loaded.
 
@@ -1131,7 +1163,9 @@ KIND` (`task`, `channel` or `other`: the person did not start that turn),
 `work: ...` (one line for each run of tool calls) and `note` (a short
 thinking text of the agent, at most 2,000 characters). The words of the
 person and the navigator are as written, byte for byte, one part for each
-text block. When a text has a line in the form of a heading, its heading
+text block. An image of the person (Claude Code and Codex) is a `person`
+part with the text `[image]`, in the place of the image among the text
+blocks. When a text has a line in the form of a heading, its heading
 ends with `, lines: N`, so the part keeps its borders. Only `load` makes
 day files. When a transcript is gone, its day files stay as they are.
 When a transcript no longer has a day, that day file stays as it is. When
@@ -1142,8 +1176,8 @@ goes on with one `Talk may be old` line.
 
 The day files and load files can hold private things. They are not in the
 repository or in the notes, and no command removes them. To remove them,
-remove the `talks/`, `load/` and `loaded/` directories and the `sessions`
-and `started` files. While a transcript is there, the next `load` writes
+remove the `talks/`, `load/` and `loaded/` directories and the `sessions`,
+`started` and `root` files. While a transcript is there, the next `load` writes
 its day files again. The agents remove their old transcripts themselves
 (Claude Code: the `cleanupPeriodDays` setting, default 30 days); after
 that only the day files have the talk.
@@ -1151,14 +1185,17 @@ that only the day files have the talk.
 After a compaction in Claude Code, the `SessionStart` hook
 `blt-loop hook compact` (with `"matcher": "compact"`) gives a navigator
 session the last exchanges with the person from the transcript and the
-instruction to run `navigate load --days 2` in the project and
-read the file before the next answer. Its output stays under 10,000
-characters. It finds the project by `CLAUDE_PROJECT_DIR`, the `cwd` of
+instruction to run `navigate load --days N` in the project and
+read the file before the next answer. N is 1 when the newest day with a
+talk is 60 KB or more (its size in `navigate load --list`), else 2, so
+that a compaction after midnight still gives the evening before. To get
+that size it reads the transcripts and day files; it writes no file. Its
+output stays under 10,000 characters. It finds the project by `CLAUDE_PROJECT_DIR`, the `cwd` of
 the hook, or the `cwd` values in the transcript, and the session must be
 in that project's `sessions` file. In every other session, roles too, it
 prints nothing, and a fault in it never stops a session. Other agents
-have no such hook; the navigator role text says to run the same command
-after a compaction.
+have no such hook; the navigator role text gives the same rule for a
+compaction.
 
 The notes are plain Markdown files in one directory. Notes can stay in one
 set (`general` in the root directory) or split into chapters under

@@ -388,12 +388,12 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["navigate", "load"],
-        usage: "usage: blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all | --list]\nload writes the day files again from the transcripts of all navigator sessions of the project, puts the talk of the chosen days in one file, and names that file to read. No option: all days. --list: each day with its size; loads nothing.",
+        usage: "usage: blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all | --list]\nload writes the day files again from the transcripts of all navigator sessions of the project, puts the talk of the chosen days in one file, and names that file to read. No option: all days. --list: each day with its size; adds no session and loads nothing. A session that is the navigator of another project is not added here.",
         handler: None,
     },
     Command {
         path: &["hook", "compact"],
-        usage: "usage: blt-loop hook compact\nClaude Code runs it as a SessionStart hook. It reads the hook input on stdin. After a compaction of a navigator session, it prints the last talk with the person and the command to load the talk; else it prints nothing.",
+        usage: "usage: blt-loop hook compact\nClaude Code runs it as a SessionStart hook. It reads the hook input on stdin. After a compaction of a navigator session, it prints the last talk with the person and the command to load the talk: --days 1 when the newest day is 60 KB or more, else --days 2. Else it prints nothing. It writes no file.",
         handler: None,
     },
     Command {

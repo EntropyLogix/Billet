@@ -68,6 +68,7 @@ struct Reader {
 }
 
 const NOTE_LIMIT: usize = 2_000;
+const IMAGE: &str = "[image]";
 
 impl Reader {
     fn push(&mut self, kind: Kind, text: String) {
@@ -219,13 +220,13 @@ fn session_of(key: &[u8], path: &[u8]) -> Option<Session> {
 }
 
 #[cfg(unix)]
-fn path_of(raw: &[u8]) -> PathBuf {
+pub(super) fn path_of(raw: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(std::ffi::OsStr::from_bytes(raw))
 }
 
 #[cfg(not(unix))]
-fn path_of(raw: &[u8]) -> PathBuf {
+pub(super) fn path_of(raw: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(raw).into_owned())
 }
 
@@ -309,7 +310,16 @@ pub(crate) fn has_reader(agent: &str) -> bool {
 }
 
 pub(crate) fn refresh(dir: &Path, sessions: &[Session]) -> Refresh {
+    build(dir, sessions, true).0
+}
+
+pub(crate) fn fresh_texts(dir: &Path, sessions: &[Session]) -> Vec<(PathBuf, String)> {
+    build(dir, sessions, false).1
+}
+
+fn build(dir: &Path, sessions: &[Session], write: bool) -> (Refresh, Vec<(PathBuf, String)>) {
     let talks = dir.join("talks");
+    let mut texts = Vec::new();
     let mut seen = HashSet::new();
     let mut out = Refresh {
         status: Vec::new(),
@@ -334,9 +344,10 @@ pub(crate) fn refresh(dir: &Path, sessions: &[Session]) -> Refresh {
             }
         };
         out.status.push(Status::Written);
-        let ready =
-            talks_ready.get_or_insert_with(|| private_dir(&talks).map_err(|e| e.to_string()));
-        if let Err(error) = ready {
+        if write
+            && let Err(error) =
+                talks_ready.get_or_insert_with(|| private_dir(&talks).map_err(|e| e.to_string()))
+        {
             let line = format!("cannot write {}: {error}", talks.display());
             if !out.write_errors.contains(&line) {
                 out.write_errors.push(line);
@@ -367,13 +378,15 @@ pub(crate) fn refresh(dir: &Path, sessions: &[Session]) -> Refresh {
                     continue;
                 }
             };
-            if let Err(error) = write_private(&file, text.as_bytes()) {
+            if !write {
+                texts.push((file, text));
+            } else if let Err(error) = write_private(&file, text.as_bytes()) {
                 out.write_errors
                     .push(format!("cannot write {}: {error}", file.display()));
             }
         }
     }
-    out
+    (out, texts)
 }
 
 fn records(path: &Path, mut each: impl FnMut(usize, Value)) -> io::Result<()> {
@@ -650,8 +663,17 @@ fn claude(record: &Value, out: &mut Reader) {
                 return;
             }
             out.person_turn();
-            for text in texts(&item["prompt"]) {
-                if notice_turn(text).is_none() {
+            if let Some(text) = item["prompt"].as_str()
+                && notice_turn(text).is_none()
+            {
+                out.person(claude_text(text));
+            }
+            for block in item["prompt"].as_array().into_iter().flatten() {
+                if block["type"] == "image" {
+                    out.person(IMAGE.to_string());
+                } else if let Some(text) = block["text"].as_str()
+                    && notice_turn(text).is_none()
+                {
                     out.person(claude_text(text));
                 }
             }
@@ -685,6 +707,7 @@ fn claude(record: &Value, out: &mut Reader) {
                     Some("text") => {
                         claude_user_text(block["text"].as_str().unwrap_or_default(), out)
                     }
+                    Some("image") if !tool_result => out.person(IMAGE.to_string()),
                     Some("tool_result") if !answered => {
                         answered = true;
                         let result = &record["toolUseResult"];
@@ -741,8 +764,15 @@ fn codex(record: &Value, out: &mut Reader) {
     match payload["type"].as_str().unwrap_or("") {
         "message" => match payload["role"].as_str() {
             Some("user") => {
-                for text in texts(&payload["content"]) {
+                if let Some(text) = payload["content"].as_str() {
                     out.person(codex_text(text));
+                }
+                for block in payload["content"].as_array().into_iter().flatten() {
+                    if block["type"] == "input_image" {
+                        out.person(IMAGE.to_string());
+                    } else if let Some(text) = block["text"].as_str() {
+                        out.person(codex_text(text));
+                    }
                 }
             }
             Some("assistant") => {
@@ -1197,13 +1227,33 @@ pub(crate) struct DayFile {
 }
 
 pub(crate) fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(dir.join("talks"))
+    day_files_with(dir, sessions, &[])
+}
+
+pub(crate) fn day_files_with(
+    dir: &Path,
+    sessions: &[Session],
+    fresh: &[(PathBuf, String)],
+) -> Vec<DayFile> {
+    let mut found: Vec<(PathBuf, Option<String>)> = fs::read_dir(dir.join("talks"))
         .into_iter()
         .flatten()
         .flatten()
-    {
-        let name = entry.file_name().to_string_lossy().into_owned();
+        .map(|entry| (entry.path(), None))
+        .collect();
+    for (path, text) in fresh {
+        match found.iter_mut().find(|(known, _)| known == path) {
+            Some(item) => item.1 = Some(text.clone()),
+            None => found.push((path.clone(), Some(text.clone()))),
+        }
+    }
+    let mut files = Vec::new();
+    for (path, fresh) in found {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let (Some(day), Some(end)) = (name.get(..10), name.get(10..)) else {
             continue;
         };
@@ -1213,7 +1263,7 @@ pub(crate) fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
         if !billet::clock::valid_date(day) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(entry.path()) else {
+        let Some(text) = fresh.or_else(|| fs::read_to_string(&path).ok()) else {
             continue;
         };
         let first = text
@@ -1227,7 +1277,7 @@ pub(crate) fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
             first,
             sid: session.sid.clone(),
             key: session.key(),
-            path: entry.path(),
+            path,
             text,
         });
     }
@@ -3146,6 +3196,7 @@ mod tests {
             ("navigator, turn: task", "report two"),
             ("navigator", "answer after metadata"),
             ("navigator, turn: task", "report three"),
+            ("person", "[image]"),
             ("navigator", "answer after image"),
             ("navigator, turn: task", "report four"),
             ("navigator", "answer after empty block"),
@@ -3185,6 +3236,7 @@ mod tests {
             [
                 "answer after empty",
                 "answer after metadata",
+                "[image]",
                 "answer after image",
                 "answer after empty block",
                 "answer after empty queued message",

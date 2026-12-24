@@ -1,9 +1,8 @@
 use super::talk::{self, Exchange, Kind};
 use super::transcripts;
 use serde_json::Value;
-use std::collections::HashSet;
 use std::env;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 const LIMIT: usize = 9_000;
@@ -89,21 +88,13 @@ fn project_of(start: &Path, key: &str) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn transcript_dirs(path: &Path) -> Vec<PathBuf> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    let Ok(file) = std::fs::File::open(path) else {
-        return out;
-    };
-    for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
-        if let Ok(record) = serde_json::from_slice::<Value>(&line)
-            && let Some(cwd) = record["cwd"].as_str()
-            && seen.insert(cwd.to_string())
-        {
-            out.push(PathBuf::from(cwd));
-        }
+const ONE_DAY_KB: usize = 60;
+
+fn days_to_load(root: &Path) -> usize {
+    match super::load::newest_kb(&transcripts::state_dir(root)) {
+        Some(kb) if kb >= ONE_DAY_KB => 1,
+        _ => 2,
     }
-    out
 }
 
 fn compact_text(input: &Value) -> Option<String> {
@@ -129,7 +120,7 @@ fn compact_text(input: &Value) -> Option<String> {
         .or_else(|| {
             transcript
                 .as_deref()
-                .map(transcript_dirs)
+                .map(transcripts::transcript_dirs)
                 .unwrap_or_default()
                 .iter()
                 .find_map(|place| project_of(place, &key))
@@ -140,8 +131,9 @@ fn compact_text(input: &Value) -> Option<String> {
         .unwrap_or_default();
     let shown = crate::quote(&crate::path_bytes(&root), false);
     let last = format!(
-        "Before your next answer, run cd {} && blt-loop navigate load --days 2 and read the file it names, whole.",
-        String::from_utf8_lossy(&shown)
+        "Before your next answer, run cd {} && blt-loop navigate load --days {} and read the file it names, whole.",
+        String::from_utf8_lossy(&shown),
+        days_to_load(&root)
     );
     Some(line_of(&context(&parts, &last)))
 }

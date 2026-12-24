@@ -132,17 +132,148 @@ fn today() -> String {
     talk::local(billet::clock::unix_now()).0
 }
 
-fn read_talk(dir: &Path, current: Option<&Session>) -> Talk {
+pub(super) enum Owner {
+    Here,
+    Free,
+    Other(PathBuf),
+    Unknown(PathBuf),
+}
+
+fn has_session(dir: &Path, key: &str) -> bool {
+    talk::registered(dir).is_ok_and(|sessions| sessions.iter().any(|item| item.key() == key))
+}
+
+fn project_by_transcript(other: &Path, current: &Session) -> Option<PathBuf> {
+    let mut places = Vec::new();
+    for session in talk::registered(other)
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| item.key() == current.key())
+        .chain([current])
+    {
+        if let Some(path) = talk::transcript(session) {
+            places.extend(transcripts::transcript_dirs(&path));
+        }
+    }
+    places.iter().find_map(|place| {
+        let place = crate::paths::canonical(place).ok()?;
+        place
+            .ancestors()
+            .find(|dir| dir.join(".blt").is_dir() && transcripts::state_dir(dir) == other)
+            .map(Path::to_path_buf)
+    })
+}
+
+pub(super) fn owner(dir: &Path, current: &Session) -> Owner {
+    let key = current.key();
+    if has_session(dir, &key) {
+        return Owner::Here;
+    }
+    let Some(base) = dir.parent().and_then(Path::parent) else {
+        return Owner::Free;
+    };
+    let mut found = Vec::new();
+    let mut unknown = Vec::new();
+    for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        let other = entry.path().join("navigator");
+        if other == dir || !has_session(&other, &key) {
+            continue;
+        }
+        let Ok(raw) = fs::read(other.join("root")) else {
+            match project_by_transcript(&other, current) {
+                Some(path) => found.push(path),
+                None => unknown.push(other),
+            }
+            continue;
+        };
+        let path = talk::path_of(&raw);
+        if path.is_dir() && transcripts::state_dir(&path) == other {
+            found.push(path);
+        }
+    }
+    found.sort();
+    unknown.sort();
+    if let Some(path) = found.into_iter().next() {
+        return Owner::Other(path);
+    }
+    unknown
+        .into_iter()
+        .next()
+        .map_or(Owner::Free, Owner::Unknown)
+}
+
+impl Owner {
+    pub(super) fn line(&self) -> Option<String> {
+        match self {
+            Owner::Here | Owner::Free => None,
+            Owner::Other(path) => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                Some(format!(
+                    "This session is the navigator of {name} ({}) and is not added here.\n",
+                    path.display()
+                ))
+            }
+            Owner::Unknown(dir) => Some(format!(
+                "This session is the navigator of another project (its files are in {}) and is not added here.\n",
+                dir.display()
+            )),
+        }
+    }
+}
+
+fn register_failed(owner: &Owner, error: &io::Error) -> String {
+    match owner {
+        Owner::Here => format!("Talk may be old: {error}\n"),
+        _ => format!("This session is not added here: {error}\n"),
+    }
+}
+
+fn with_path(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!("cannot write {}: {error}", path.display()),
+    )
+}
+
+fn register(root: &Path, dir: &Path, current: &Session) -> io::Result<()> {
+    let file = dir.join("root");
+    let root = crate::paths::canonical(root).unwrap_or_else(|_| root.to_path_buf());
+    let new = crate::path_bytes(&root);
+    let old = match fs::read(&file) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(with_path(&file, error)),
+    };
+    let changed = old.as_deref() != Some(&new[..]);
+    if changed {
+        fs::create_dir_all(dir)
+            .and_then(|()| talk::write_private(&file, &new))
+            .map_err(|error| with_path(&file, error))?;
+    }
+    let Err(error) = talk::register(dir, current) else {
+        return Ok(());
+    };
+    if changed {
+        let _ = match &old {
+            Some(bytes) => talk::write_private(&file, bytes),
+            None => fs::remove_file(&file),
+        };
+    }
+    Err(with_path(&dir.join("sessions"), error))
+}
+
+fn read_talk(root: &Path, dir: &Path, joining: Option<(&Session, &Owner)>) -> Talk {
     let mut warnings = Vec::new();
+    let current = joining.map(|(session, _)| session);
     let sessions = match talk::registered(dir) {
         Ok(_) => {
-            if let Some(current) = current
-                && let Err(error) = talk::register(dir, current)
+            if let Some((session, owner)) = joining
+                && let Err(error) = register(root, dir, session)
             {
-                warnings.push(format!(
-                    "Talk may be old: cannot write {}: {error}",
-                    dir.join("sessions").display()
-                ));
+                warnings.push(register_failed(owner, &error).trim_end().to_string());
             }
             talk::registered(dir).unwrap_or_default()
         }
@@ -173,8 +304,22 @@ fn read_talk(dir: &Path, current: Option<&Session>) -> Talk {
     for error in refresh.write_errors {
         warnings.push(format!("Talk may be old: {error}"));
     }
+    Talk {
+        warnings,
+        days: days_of(&files),
+    }
+}
+
+pub(super) fn newest_kb(dir: &Path) -> Option<usize> {
+    let sessions = talk::registered(dir).ok()?;
+    let fresh = talk::fresh_texts(dir, &sessions);
+    let files = talk::day_files_with(dir, &sessions, &fresh);
+    days_of(&files).first().map(|day| day.kb)
+}
+
+fn days_of(files: &[DayFile]) -> Vec<Day> {
     let mut by_day: BTreeMap<&str, Vec<&DayFile>> = BTreeMap::new();
-    for file in &files {
+    for file in files {
         by_day.entry(file.day.as_str()).or_default().push(file);
     }
     let mut days = Vec::new();
@@ -195,13 +340,20 @@ fn read_talk(dir: &Path, current: Option<&Session>) -> Talk {
             text,
         });
     }
-    Talk { warnings, days }
+    days
 }
 
 impl Nav {
-    pub(super) fn register_start(&self) {
-        if let Some(current) = transcripts::current_session() {
-            let _ = talk::register(&transcripts::state_dir(&self.root_path), &current);
+    pub(super) fn register_start(&self) -> Option<String> {
+        let current = transcripts::current_session()?;
+        let dir = transcripts::state_dir(&self.root_path);
+        let owner = owner(&dir, &current);
+        if let Some(line) = owner.line() {
+            return Some(line);
+        }
+        match register(&self.root_path, &dir, &current) {
+            Err(error) if !matches!(owner, Owner::Here) => Some(register_failed(&owner, &error)),
+            _ => None,
         }
     }
 
@@ -223,7 +375,13 @@ impl Nav {
     pub(super) fn load(&mut self, choice: Choice, args: &[&[u8]]) -> R<()> {
         let dir = transcripts::state_dir(&self.root_path);
         let current = transcripts::current_session();
-        let talk = read_talk(&dir, current.as_ref());
+        let owner = current.as_ref().map(|session| owner(&dir, session));
+        let other = owner.as_ref().and_then(Owner::line);
+        let joining = current
+            .as_ref()
+            .zip(owner.as_ref())
+            .filter(|_| other.is_none() && choice != Choice::List);
+        let talk = read_talk(&self.root_path, &dir, joining);
         let own = own_state(&dir, current.as_ref());
         let mut loaded = current_loaded(own.as_ref());
         let before: Vec<&Day> = talk
@@ -231,8 +389,9 @@ impl Nav {
             .iter()
             .filter(|day| loaded.days.contains(&day.name))
             .collect();
+        let head = other.unwrap_or_default();
         if choice == Choice::List {
-            return self.list(&talk, &before);
+            return self.long_first(b"", |nav| nav.list(&head, &talk, &before));
         }
         let only = match &choice {
             Choice::Today => Some(today()),
@@ -292,10 +451,6 @@ impl Nav {
                 ));
             }
         }
-        if show_notes {
-            self.print_start()?;
-            self.emit(b"\n--- talk ---\n\n");
-        }
         let not_loaded: Vec<&Day> = talk
             .days
             .iter()
@@ -305,7 +460,7 @@ impl Nav {
             })
             .collect();
         let total: usize = now.iter().map(|day| day.kb).sum();
-        let mut out = String::new();
+        let mut out = head;
         for line in &warnings {
             out.push_str(line);
             out.push('\n');
@@ -316,12 +471,20 @@ impl Nav {
             day_list(&before),
             day_list(&not_loaded)
         ));
-        self.emit(out.as_bytes());
-        Ok(())
+        let tail = format!("\n{last}\n");
+        self.long_first(tail.as_bytes(), |nav| {
+            nav.emit(out.as_bytes());
+            if show_notes {
+                nav.emit(b"\n--- notes ---\n\n");
+                nav.print_start()?;
+                nav.emit(tail.as_bytes());
+            }
+            Ok(())
+        })
     }
 
-    fn list(&mut self, talk: &Talk, before: &[&Day]) -> R<()> {
-        let mut out = String::new();
+    fn list(&mut self, head: &str, talk: &Talk, before: &[&Day]) -> R<()> {
+        let mut out = head.to_string();
         for line in &talk.warnings {
             out.push_str(line);
             out.push('\n');
@@ -365,5 +528,60 @@ impl Nav {
             format!("cannot write {}: {error}", file.display()).as_bytes(),
             &cat(&[b"Next: fix the problem, then run ", &command]),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session {
+            agent: "claude".to_string(),
+            sid: "s1".to_string(),
+            path: PathBuf::new(),
+        }
+    }
+
+    fn blocked_sessions(name: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!(
+            "blt-load-{name}-{}-{}",
+            std::process::id(),
+            billet::clock::unix_now()
+        ));
+        let dir = base.join("navigator");
+        let root = base.join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(
+            dir.join(format!(".sessions.tmp.{}", std::process::id()))
+                .join("full"),
+        )
+        .unwrap();
+        (dir, root)
+    }
+
+    #[test]
+    fn register_removes_a_new_root_when_sessions_cannot_be_written() {
+        let (dir, root) = blocked_sessions("new");
+        let error = register(&root, &dir, &session()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("cannot write {}", dir.join("sessions").display())),
+            "{error}"
+        );
+        assert!(!dir.join("root").exists());
+        assert!(!dir.join("sessions").exists());
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn register_puts_back_the_old_root_when_sessions_cannot_be_written() {
+        let (dir, root) = blocked_sessions("old");
+        fs::write(dir.join("root"), b"/old/place").unwrap();
+        register(&root, &dir, &session()).unwrap_err();
+        assert_eq!(fs::read(dir.join("root")).unwrap(), b"/old/place");
+        assert!(!dir.join("sessions").exists());
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 }

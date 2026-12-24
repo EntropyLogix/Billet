@@ -57532,7 +57532,7 @@ fn loop_navigator_role_text_and_docs() {
         "{role}"
     );
     assert!(
-        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate load --days 2` and read the file it names, whole, before your next answer and before other work. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
+        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate load --days 1` when the newest day in `{{LOOP}} navigate load --list` is 60 KB or more, else `{{LOOP}} navigate load --days 2`, and read the file it names, whole, before your next answer and before other work. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
         "{role}"
     );
     let role_profile_at = flat_role
@@ -57675,7 +57675,7 @@ fn loop_navigator_role_text_and_docs() {
         "{nav_out}"
     );
     assert!(
-        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate load --days 2` and read the file it names, whole, before your next answer and before other work. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
+        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate load --days 1` when the newest day in `blt-loop navigate load --list` is 60 KB or more, else `blt-loop navigate load --days 2`, and read the file it names, whole, before your next answer and before other work. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
         "{nav_out}"
     );
     let nav_profile_at = flat_nav
@@ -57825,7 +57825,7 @@ fn loop_navigator_role_text_and_docs() {
         "CHAPTER.TOPIC",
         "CHAPTER.T3",
         "warns first that role work fills the navigator's context",
-        "After a compaction, the navigator runs `navigate load --days 2` and reads the file it names, whole, before its next answer and before other work, then the decisions that the work needs.",
+        "After a compaction, the navigator runs `navigate load --days 1` when the newest day in `navigate load --list` is 60 KB or more, else `navigate load --days 2`, and reads the file it names, whole, before its next answer and before other work, then the decisions that the work needs.",
         "Each writer has its own files, so channel files are safe to bring together with Git or another sync tool. blt-loop does not sync them.",
         "writes the day files again from the transcripts of all navigator sessions of the project (Claude Code, Codex and Antigravity);",
         "The day files are in `talks/` of the state directory, one for each local day and session: `DAY-AGENT-SID.md`.",
@@ -58870,7 +58870,7 @@ fn loop_navigator_brainstorm_load_line() {
     );
     let (code, _, err) = nav_run_env(
         &n,
-        &["load", "--list"],
+        &[],
         &[
             ("CLAUDECODE", "1"),
             ("CLAUDE_CODE_SESSION_ID", "s1"),
@@ -58892,10 +58892,7 @@ fn loop_navigator_brainstorm_load_line() {
         "{first}"
     );
     assert!(!first.contains("was not made by blt-loop"), "{first}");
-    assert!(
-        first.contains("\nLoaded now: 2026-12-16 (1 KB)\n"),
-        "{first}"
-    );
+    assert!(first.contains("Loaded now: 2026-12-16 (1 KB)\n"), "{first}");
     let (code, second, err) = nav_run_env(&n, &["load"], &session);
     assert_eq!(code, Some(0), "{err}");
     assert!(!second.contains("Role:  navigator\n"), "{second}");
@@ -59008,11 +59005,19 @@ fn mode_of(path: &Path) -> u32 {
 }
 
 #[cfg(unix)]
+fn has_notes(out: &str) -> bool {
+    out.contains("\n--- notes ---\n\nRole:  navigator\n")
+}
+
+#[cfg(unix)]
 fn talk_part(out: &str) -> &str {
-    let at = out
-        .find("\n--- talk ---\n\n")
+    let (part, notes) = out
+        .split_once("\n--- notes ---\n\n")
         .unwrap_or_else(|| panic!("{out}"));
-    &out[at + "\n--- talk ---\n\n".len()..]
+    assert!(notes.starts_with("Role:  navigator\n"), "{out}");
+    let last = part.trim_end_matches('\n').rsplit('\n').next().unwrap();
+    assert!(notes.ends_with(&format!("\n\n{last}\n")), "{out}");
+    part
 }
 
 #[cfg(unix)]
@@ -59054,7 +59059,7 @@ fn loop_navigator_load_gives_all_days_in_one_file_and_then_only_missing_days() {
     let start = talk_ok(&n, &[], Some("s1"));
     assert!(start.starts_with("Role:  navigator\n"), "{start}");
     assert!(
-        !start.contains("--- talk ---") && !start.contains("words of day"),
+        !start.contains("--- notes ---") && !start.contains("words of day"),
         "{start}"
     );
     let state = talk_state(&n);
@@ -59069,7 +59074,7 @@ fn loop_navigator_load_gives_all_days_in_one_file_and_then_only_missing_days() {
         &[("v1", "2026-12-17T08:00:00Z", "user", "own words now")],
     );
     let out = talk_ok(&n, &["load"], Some("s2"));
-    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(has_notes(&out), "{out}");
     let file = state.join("load/claude-s2.md");
     assert_eq!(
         talk_part(&out),
@@ -59239,7 +59244,7 @@ fn loop_navigator_load_after_navigate_gives_no_second_notes_start() {
     let file = state.join("load/claude-s1.md");
     let out = talk_ok(&n, &["load"], Some("s1"));
     assert!(!out.contains("Role:"), "{out}");
-    assert!(!out.contains("--- talk ---"), "{out}");
+    assert!(!out.contains("--- notes ---"), "{out}");
     assert_eq!(
         out,
         format!(
@@ -59255,7 +59260,7 @@ fn loop_navigator_load_after_navigate_gives_no_second_notes_start() {
     records.push('\n');
     fs::write(&transcript, records).unwrap();
     let out = talk_ok(&n, &["load"], Some("s1"));
-    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(has_notes(&out), "{out}");
     assert!(
         talk_part(&out).starts_with("Loaded now: 2026-12-15 (1 KB)\n"),
         "{out}"
@@ -59275,7 +59280,7 @@ fn loop_navigator_load_with_no_talk_and_bad_options() {
     let (n, _git) = Navigator::new("navloadnone");
     n.ok(&["make"]);
     let out = talk_ok(&n, &["load"], None);
-    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(has_notes(&out), "{out}");
     assert_eq!(
         talk_part(&out),
         "Loaded now: none\nLoaded before: none\nNot loaded: none\nTotal: 0 KB\nNo talk to load. No load file.\n"
@@ -59326,12 +59331,15 @@ fn loop_navigator_load_list_sizes_the_new_talk_and_loads_nothing() {
     n.ok(&["make"]);
     let line = "a line of the talk, forty characters ok\n";
     talk_transcript(&n, "s1", &[("u1", "2026-12-15T10:00:00Z", "user", "short")]);
+    talk_ok(&n, &[], Some("s1"));
+    let state = talk_state(&n);
+    let seen = fs::read(state.join("loaded/claude-s1")).unwrap();
     assert_eq!(
         talk_ok(&n, &["load", "--list"], Some("s1")),
         "2026-12-15 1 KB\nTotal: 1 KB\n"
     );
-    let state = talk_state(&n);
-    assert!(!state.join("load").exists() && !state.join("loaded").exists());
+    assert!(!state.join("load").exists());
+    assert_eq!(fs::read(state.join("loaded/claude-s1")).unwrap(), seen);
     talk_transcript(
         &n,
         "s1",
@@ -59345,9 +59353,10 @@ fn loop_navigator_load_list_sizes_the_new_talk_and_loads_nothing() {
         talk_ok(&n, &["load", "--list"], Some("s1")),
         "2026-12-16 1 KB\n2026-12-15 3 KB\nTotal: 4 KB\n"
     );
-    assert!(!state.join("load").exists() && !state.join("loaded").exists());
+    assert!(!state.join("load").exists());
+    assert_eq!(fs::read(state.join("loaded/claude-s1")).unwrap(), seen);
     let out = talk_ok(&n, &["load", "--days", "1"], Some("s1"));
-    assert!(out.contains("\nLoaded now: 2026-12-16 (1 KB)\n"), "{out}");
+    assert!(out.contains("Loaded now: 2026-12-16 (1 KB)\n"), "{out}");
     assert_eq!(
         talk_ok(&n, &["load", "--list"], Some("s1")),
         "2026-12-16 1 KB loaded\n2026-12-15 3 KB\nTotal: 4 KB\n"
@@ -59366,7 +59375,7 @@ fn loop_navigator_load_list_sizes_the_new_talk_and_loads_nothing() {
     );
     assert_eq!(fs::read(state.join("loaded/claude-s1")).unwrap(), loaded);
     let out = talk_ok(&n, &["load", "--days", "1"], Some("s1"));
-    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(has_notes(&out), "{out}");
     assert!(
         talk_part(&out).starts_with("Loaded now: 2026-12-16 (1 KB)\nLoaded before: none\n"),
         "{out}"
@@ -59427,25 +59436,25 @@ fn loop_navigator_load_goes_on_when_a_day_file_cannot_be_written() {
             ("u2", "2026-12-16T10:00:00Z", "user", "free words"),
         ],
     );
+    talk_ok(&n, &[], Some("s1"));
     talk_ok(&n, &["load", "--list"], Some("s1"));
     let state = talk_state(&n);
     let day = state.join("talks/2026-12-15-claude-s1.md");
     fs::remove_file(&day).unwrap();
     fs::create_dir(&day).unwrap();
     fs::write(day.join("inside"), "x").unwrap();
-    let out = talk_ok(&n, &["load"], Some("s1"));
-    let part = talk_part(&out);
+    let part = talk_ok(&n, &["load"], Some("s1"));
     let (warning, rest) = part.split_once('\n').unwrap();
     assert!(
         warning.starts_with(&format!(
             "Talk may be old: cannot write {}: ",
             day.display()
         )),
-        "{out}"
+        "{part}"
     );
     assert!(
         rest.starts_with("Loaded now: 2026-12-16 (1 KB)\nLoaded before: none\nNot loaded: none\nTotal: 1 KB\nRead "),
-        "{out}"
+        "{part}"
     );
     assert_eq!(fs::read_to_string(day.join("inside")).unwrap(), "x");
 }
@@ -59475,6 +59484,7 @@ fn loop_navigator_load_keeps_old_day_files_and_names_missing_sessions() {
         "bad",
         &[("b1", "2026-12-16T09:00:00Z", "user", "bad words")],
     );
+    talk_ok(&n, &[], Some("good"));
     talk_ok(&n, &["load", "--list"], Some("good"));
     let state = talk_state(&n);
     let talks = state.join("talks");
@@ -59597,7 +59607,7 @@ fn loop_navigator_load_keeps_answers_inside_a_turn_of_the_person() {
     ));
     nav_write_jsonl(&path, &records);
     let out = talk_ok(&n, &["load"], Some("s1"));
-    assert!(out.contains("\nLoaded now: 2026-12-15 (1 KB)\n"), "{out}");
+    assert!(out.contains("Loaded now: 2026-12-15 (1 KB)\n"), "{out}");
     let state = talk_state(&n);
     let day = state.join("talks/2026-12-15-claude-s1.md");
     let text = fs::read_to_string(state.join("load/claude-s1.md")).unwrap();
@@ -59662,7 +59672,7 @@ fn loop_navigator_load_and_hook_keep_answers_after_empty_person_messages() {
     assert_eq!(
         text,
         format!(
-            "{LOAD_FRAME}{}\n(10:01-10:01: 1 reports)\n\n## 10:03 navigator\nanswer after empty\n\n(10:05-10:05: 1 reports)\n\n## 10:07 navigator\nanswer after image\n\n## 10:09 navigator, turn: task\nreport three\n\n## 10:11 navigator\nanswer after metadata\n",
+            "{LOAD_FRAME}{}\n(10:01-10:01: 1 reports)\n\n## 10:03 navigator\nanswer after empty\n\n## 10:05 navigator, turn: task\nreport two\n\n## 10:06 person\n[image]\n\n## 10:07 navigator\nanswer after image\n\n## 10:09 navigator, turn: task\nreport three\n\n## 10:11 navigator\nanswer after metadata\n",
             day_head(&state, "2026-12-15", "s1", &path)
         )
     );
@@ -59674,7 +59684,7 @@ fn loop_navigator_load_and_hook_keep_answers_after_empty_person_messages() {
     assert_eq!(code, Some(0), "{err}");
     let context = hook_context(&out);
     assert!(
-        context.contains("\n## 10:03 navigator\nanswer after empty\n\n## 10:07 navigator\nanswer after image\n\n## 10:11 navigator\nanswer after metadata\n"),
+        context.contains("\n## 10:03 navigator\nanswer after empty\n\n## 10:06 person\n[image]\n\n## 10:07 navigator\nanswer after image\n\n## 10:11 navigator\nanswer after metadata\n"),
         "{context}"
     );
     assert!(!context.contains("report"), "{context}");
@@ -59778,6 +59788,7 @@ fn loop_navigator_load_writes_an_old_day_file_with_a_heading_line_once() {
     n.ok(&["make"]);
     let words = "first line\n## 10:01 work: fake\nmore words";
     let path = talk_transcript(&n, "s4", &[("u1", "2026-12-17T10:00:00Z", "user", words)]);
+    talk_ok(&n, &[], Some("s4"));
     talk_ok(&n, &["load", "--list"], Some("s4"));
     let state = talk_state(&n);
     let day = state.join("talks/2026-12-17-claude-s4.md");
@@ -59814,6 +59825,7 @@ fn loop_navigator_load_keeps_words_a_shorter_transcript_lost() {
             ("u3", "2026-12-15T10:02:00Z", "user", "second words"),
         ],
     );
+    talk_ok(&n, &[], Some("s1"));
     talk_ok(&n, &["load", "--list"], Some("s1"));
     let state = talk_state(&n);
     let old_day = state.join("talks/2026-12-14-claude-s1.md");
@@ -59829,7 +59841,7 @@ fn loop_navigator_load_keeps_words_a_shorter_transcript_lost() {
     );
     let out = talk_ok(&n, &["load"], Some("s1"));
     assert!(
-        out.contains("\nLoaded now: 2026-12-15 (1 KB), 2026-12-14 (1 KB)\n"),
+        out.contains("Loaded now: 2026-12-15 (1 KB), 2026-12-14 (1 KB)\n"),
         "{out}"
     );
     assert_eq!(fs::read(&old_day).unwrap(), old);
@@ -59872,6 +59884,8 @@ fn loop_navigator_load_reads_codex_and_antigravity_sessions() {
         ("CODEX_THREAD_ID", "cx1"),
         ("CODEX_HOME", codex_home.to_str().unwrap()),
     ];
+    let (code, _, err) = nav_run_env(&n, &[], &codex_env);
+    assert_eq!(code, Some(0), "{err}");
     let (code, out, err) = nav_run_env(&n, &["load", "--list"], &codex_env);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out, "2026-12-15 1 KB\nTotal: 1 KB\n");
@@ -59924,6 +59938,7 @@ fn loop_navigator_load_days_follow_the_local_time_zone() {
             ("u3", "2026-03-08T07:30:00Z", "user", "after the change"),
         ],
     );
+    talk_ok(&n, &[], Some("s1"));
     let (code, _, err) = talk_run(
         &n,
         &["load", "--list"],
@@ -59963,6 +59978,552 @@ fn loop_navigator_load_days_follow_the_local_time_zone() {
 }
 
 #[cfg(unix)]
+fn talk_in(n: &Navigator, dir: &Path, args: &[&str], sid: &str) -> String {
+    let mut command = n.command(dir, args);
+    command
+        .env("TZ", "UTC")
+        .env("CLAUDE_CONFIG_DIR", n.home.join("claude"))
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_SESSION_ID", sid);
+    let (code, out, err) = n.output(command);
+    assert_eq!(code, Some(0), "{args:?}: {err}");
+    assert!(err.is_empty(), "{args:?}: {err}");
+    out
+}
+
+#[cfg(unix)]
+fn navigator_dir_of(n: &Navigator, key: &str) -> PathBuf {
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "sessions", &mut found);
+    let found: Vec<PathBuf> = found
+        .into_iter()
+        .filter(|file| {
+            fs::read_to_string(file)
+                .unwrap()
+                .lines()
+                .any(|line| line.split('\t').next() == Some(key))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{key}: {found:?}");
+    found[0].parent().unwrap().to_path_buf()
+}
+
+#[cfg(unix)]
+fn kept_talk(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for name in ["sessions", "started", "root"] {
+        if let Ok(bytes) = fs::read(dir.join(name)) {
+            out.push((name.to_string(), bytes));
+        }
+    }
+    for entry in fs::read_dir(dir.join("talks"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        out.push((
+            format!("talks/{}", entry.file_name().to_string_lossy()),
+            fs::read(entry.path()).unwrap(),
+        ));
+    }
+    out.sort();
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_session_stays_the_navigator_of_its_first_project() {
+    let (n, git) = Navigator::new("navloadapart");
+    n.ok(&["make"]);
+    let other = n.main.parent().unwrap().join("other-proj");
+    init_blt_repo(&other);
+    let (code, _, err) = n.run_in(&other, &["make"]);
+    assert_eq!(code, Some(0), "{err}");
+    talk_transcript(
+        &n,
+        "s1",
+        &[(
+            "u1",
+            "2026-12-15T10:00:00Z",
+            "user",
+            "private words of proj",
+        )],
+    );
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-16T10:00:00Z", "user", "words of other")],
+    );
+    talk_in(&n, &other, &[], "s2");
+    talk_in(&n, &other, &["load"], "s2");
+    talk_in(&n, &n.main, &[], "s1");
+    let main_dir = navigator_dir_of(&n, "claude:s1");
+    let other_dir = navigator_dir_of(&n, "claude:s2");
+    let kept = kept_talk(&other_dir);
+    assert!(
+        kept.iter().any(|(name, _)| name.starts_with("talks/")),
+        "{kept:?}"
+    );
+    let line = format!(
+        "This session is the navigator of Proj ({}) and is not added here.\n",
+        fs::canonicalize(&n.main).unwrap().display()
+    );
+
+    let list = talk_in(&n, &other, &["load", "--list"], "s1");
+    assert_eq!(list, format!("{line}2026-12-16 1 KB\nTotal: 1 KB\n"));
+    assert_eq!(kept_talk(&other_dir), kept);
+
+    let start = talk_in(&n, &other, &[], "s1");
+    assert!(
+        start.starts_with(&format!("{line}Role:  navigator\n")),
+        "{start}"
+    );
+    assert_eq!(kept_talk(&other_dir), kept);
+
+    let out = talk_in(&n, &other, &["load"], "s1");
+    let file = other_dir.join("load/claude-s1.md");
+    assert!(
+        out.starts_with(&format!(
+            "{line}Loaded now: 2026-12-16 (1 KB)\nLoaded before: none\nNot loaded: none\nTotal: 1 KB\n{}",
+            read_line(&file)
+        )),
+        "{out}"
+    );
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("words of other"), "{text}");
+    assert!(!text.contains("private words of proj"), "{text}");
+    assert_eq!(kept_talk(&other_dir), kept);
+
+    let registered =
+        |dir: &Path| ["sessions", "root"].map(|name| fs::read(dir.join(name)).unwrap());
+    let main_kept = registered(&main_dir);
+    talk_transcript(
+        &n,
+        "s3",
+        &[(
+            "w1",
+            "2026-12-17T10:00:00Z",
+            "user",
+            "words of a new session",
+        )],
+    );
+    assert_eq!(
+        talk_in(&n, &n.main, &["load", "--list"], "s3"),
+        "2026-12-15 1 KB\nTotal: 1 KB\n"
+    );
+    assert_eq!(registered(&main_dir), main_kept);
+    assert!(!main_dir.join("talks/2026-12-17-claude-s3.md").exists());
+
+    let tree = n.main.parent().unwrap().join("proj-tree");
+    git(
+        &n.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "tree",
+            tree.to_str().unwrap(),
+        ],
+    );
+    let start = talk_in(&n, &tree, &[], "s1");
+    assert!(start.starts_with("Role:  navigator\n"), "{start}");
+    assert_eq!(registered(&main_dir), main_kept);
+
+    let gone = n.main.parent().unwrap().join("gone-proj");
+    init_blt_repo(&gone);
+    talk_transcript(
+        &n,
+        "s4",
+        &[(
+            "x1",
+            "2026-12-18T10:00:00Z",
+            "user",
+            "words of a gone project",
+        )],
+    );
+    talk_in(&n, &gone, &[], "s4");
+    let gone_dir = navigator_dir_of(&n, "claude:s4");
+    fs::remove_dir_all(&gone).unwrap();
+    let start = talk_in(&n, &other, &[], "s4");
+    assert!(start.starts_with("Role:  navigator\n"), "{start}");
+    let sessions = fs::read_to_string(other_dir.join("sessions")).unwrap();
+    assert!(sessions.contains("claude:s4\t"), "{sessions}");
+    assert!(gone_dir.join("sessions").exists());
+}
+
+#[cfg(unix)]
+fn talk_transcript_in(n: &Navigator, sid: &str, cwd: &Path, text: &str) {
+    let path = n.home.join(format!("claude/projects/project/{sid}.jsonl"));
+    nav_write_jsonl(
+        &path,
+        &[
+            json!({"type": "user", "uuid": "u1", "timestamp": "2026-12-15T10:00:00Z",
+                 "sessionId": sid, "cwd": cwd.to_str().unwrap(),
+                 "message": {"role": "user", "content": [{"type": "text", "text": text}]}}),
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_old_registration_without_root_keeps_its_project() {
+    let (n, _git) = Navigator::new("navloadold");
+    n.ok(&["make"]);
+    let other = n.main.parent().unwrap().join("other-proj");
+    init_blt_repo(&other);
+    let (code, _, err) = n.run_in(&other, &["make"]);
+    assert_eq!(code, Some(0), "{err}");
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-16T10:00:00Z", "user", "words of other")],
+    );
+    talk_in(&n, &other, &["load"], "s2");
+    let other_dir = navigator_dir_of(&n, "claude:s2");
+    let kept = kept_talk(&other_dir);
+    let main = fs::canonicalize(&n.main).unwrap();
+    let line = format!(
+        "This session is the navigator of Proj ({}) and is not added here.\n",
+        main.display()
+    );
+
+    let place = n.main.join("sub");
+    fs::create_dir(&place).unwrap();
+    talk_transcript_in(&n, "s1", &place, "private words of proj");
+    talk_in(&n, &n.main, &[], "s1");
+    let main_dir = navigator_dir_of(&n, "claude:s1");
+    fs::remove_file(main_dir.join("root")).unwrap();
+    let start = talk_in(&n, &other, &[], "s1");
+    assert!(
+        start.starts_with(&format!("{line}Role:  navigator\n")),
+        "{start}"
+    );
+    assert_eq!(kept_talk(&other_dir), kept);
+    let out = talk_in(&n, &other, &["load"], "s1");
+    assert!(out.starts_with(&line), "{out}");
+    assert!(!out.contains("private words of proj"), "{out}");
+    assert_eq!(kept_talk(&other_dir), kept);
+
+    fs::remove_file(main_dir.join("sessions")).unwrap();
+    assert!(!main_dir.join("started").exists());
+    fs::write(main_dir.join("started"), "claude:s1\n").unwrap();
+    let out = talk_in(&n, &other, &["load", "--list"], "s1");
+    assert!(out.starts_with(&line), "{out}");
+    let start = talk_in(&n, &other, &[], "s1");
+    assert!(start.starts_with(&line), "{start}");
+    assert_eq!(kept_talk(&other_dir), kept);
+
+    talk_transcript(
+        &n,
+        "s3",
+        &[("w1", "2026-12-17T10:00:00Z", "user", "words of no place")],
+    );
+    talk_in(&n, &n.main, &[], "s3");
+    let s3_dir = navigator_dir_of(&n, "claude:s3");
+    fs::remove_file(s3_dir.join("root")).unwrap();
+    let unknown = format!(
+        "This session is the navigator of another project (its files are in {}) and is not added here.\n",
+        s3_dir.display()
+    );
+    let start = talk_in(&n, &other, &[], "s3");
+    assert!(
+        start.starts_with(&format!("{unknown}Role:  navigator\n")),
+        "{start}"
+    );
+    let out = talk_in(&n, &other, &["load"], "s3");
+    assert!(out.starts_with(&unknown), "{out}");
+    assert_eq!(kept_talk(&other_dir), kept);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_registration_changes_nothing_when_a_write_fails() {
+    let (n, _git) = Navigator::new("navloadfail");
+    n.ok(&["make"]);
+    talk_transcript(
+        &n,
+        "s1",
+        &[("u1", "2026-12-15T10:00:00Z", "user", "words of s1")],
+    );
+    talk_in(&n, &n.main, &["load"], "s1");
+    let dir = navigator_dir_of(&n, "claude:s1");
+    fs::remove_file(dir.join("root")).unwrap();
+    fs::create_dir(dir.join("root")).unwrap();
+    let kept = kept_talk(&dir);
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-16T10:00:00Z", "user", "words of s2")],
+    );
+    let failed = format!(
+        "This session is not added here: cannot write {}: ",
+        dir.join("root").display()
+    );
+
+    let out = talk_in(&n, &n.main, &["load"], "s2");
+    assert!(out.starts_with(&failed), "{out}");
+    assert!(out.contains("\nLoaded now: 2026-12-15 (1 KB)\n"), "{out}");
+    let file = dir.join("load/claude-s2.md");
+    assert!(out.contains(&read_line(&file)), "{out}");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("words of s1"), "{text}");
+    assert!(!text.contains("words of s2"), "{text}");
+    assert_eq!(kept_talk(&dir), kept);
+    assert!(!dir.join("talks/2026-12-16-claude-s2.md").exists());
+
+    let start = talk_in(&n, &n.main, &[], "s2");
+    assert!(start.starts_with(&failed), "{start}");
+    assert!(start.contains("\nRole:  navigator\n"), "{start}");
+    assert_eq!(kept_talk(&dir), kept);
+
+    let other = n.main.parent().unwrap().join("other-proj");
+    init_blt_repo(&other);
+    let (code, _, err) = n.run_in(&other, &["make"]);
+    assert_eq!(code, Some(0), "{err}");
+    let start = talk_in(&n, &other, &[], "s2");
+    assert!(start.starts_with("Role:  navigator\n"), "{start}");
+    assert_ne!(navigator_dir_of(&n, "claude:s2"), dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_start_writes_no_started_file() {
+    let (n, _git) = Navigator::new("navstarted");
+    n.ok(&["make"]);
+    talk_transcript(
+        &n,
+        "s1",
+        &[("u1", "2026-12-15T10:00:00Z", "user", "words of s1")],
+    );
+    let start = talk_in(&n, &n.main, &[], "s1");
+    assert!(start.starts_with("Role:  navigator\n"), "{start}");
+    let dir = navigator_dir_of(&n, "claude:s1");
+    assert!(!dir.join("started").exists());
+    fs::create_dir(dir.join("started")).unwrap();
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-16T10:00:00Z", "user", "words of s2")],
+    );
+
+    let start = talk_in(&n, &n.main, &[], "s2");
+    assert!(start.starts_with("Role:  navigator\n"), "{start}");
+    assert_eq!(navigator_dir_of(&n, "claude:s2"), dir);
+    let sessions = fs::read_to_string(dir.join("sessions")).unwrap();
+    let keys: Vec<&str> = sessions
+        .lines()
+        .filter_map(|line| line.split('\t').next())
+        .collect();
+    assert_eq!(keys, ["claude:s1", "claude:s2"], "{sessions}");
+    assert!(dir.join("started").is_dir());
+    let out = talk_in(&n, &n.main, &["load"], "s2");
+    assert!(out.starts_with("Loaded now: "), "{out}");
+}
+
+#[cfg(unix)]
+const LONG_LINE: &str = "The output is long. When your tool shows only a part of it, read the whole output from the file that your tool names, before other work.\n";
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_puts_the_read_line_first_and_last_in_a_long_output() {
+    let (n, _git) = Navigator::new("navloadlong");
+    n.ok(&["make"]);
+    n.ok(&["topic", "plan", "Plan"]);
+    let words = "word ".repeat(200);
+    for index in 0..32 {
+        n.ok(&["open", "plan", &format!("thread {index} {words}")]);
+    }
+    let chan = n.main.parent().unwrap().join("long-chan");
+    n.ok(&["channel", chan.to_str().unwrap()]);
+    talk_transcript(
+        &n,
+        "s1",
+        &[("u1", "2026-12-15T10:00:00Z", "user", "words of the day")],
+    );
+    let out = talk_ok(&n, &["load"], Some("s1"));
+    let state = talk_state(&n);
+    let read = read_line(&state.join("load/claude-s1.md"));
+    let (part, notes) = out.split_once("\n--- notes ---\n\n").unwrap();
+    assert!(notes.chars().count() > 30_000, "{}", notes.chars().count());
+    assert!(notes.contains("\n--- channel ---\n"), "{notes:.300}");
+    assert_eq!(
+        part,
+        format!(
+            "{LONG_LINE}Loaded now: 2026-12-15 (1 KB)\nLoaded before: none\nNot loaded: none\nTotal: 1 KB\n{read}"
+        )
+    );
+    let head: String = out.chars().take(2_000).collect();
+    assert!(head.contains(&read), "{head}");
+    assert!(out.ends_with(&format!("\n\n{read}")), "{out:.300}");
+    assert_eq!(out.matches(LONG_LINE).count(), 1);
+
+    let start = talk_ok(&n, &[], Some("s1"));
+    assert!(
+        start.starts_with(&format!("{LONG_LINE}Role:  navigator\n")),
+        "{start:.300}"
+    );
+    let again = talk_ok(&n, &["load"], Some("s1"));
+    assert!(!again.contains(LONG_LINE), "{again}");
+}
+
+#[cfg(unix)]
+fn hook_days_for(name: &str, size: usize) -> (String, String) {
+    let (n, _git) = Navigator::new(name);
+    n.ok(&["make"]);
+    let path = talk_transcript(
+        &n,
+        "s1",
+        &[(
+            "u1",
+            "2026-12-14T10:00:00Z",
+            "user",
+            "words of the day before",
+        )],
+    );
+    talk_ok(&n, &[], Some("s1"));
+    let state = talk_state(&n);
+    let fixed = day_head(&state, "2026-12-15", "s1", &path).len() + "\n## 10:00 person\n".len() + 1;
+    let words = "x".repeat(size - fixed);
+    talk_transcript(
+        &n,
+        "s1",
+        &[
+            (
+                "u1",
+                "2026-12-14T10:00:00Z",
+                "user",
+                "words of the day before",
+            ),
+            ("u2", "2026-12-15T10:00:00Z", "user", &words),
+        ],
+    );
+    let before = kept_talk(&state);
+    let input = json!({"session_id": "s1", "transcript_path": path.display().to_string(),
+                       "cwd": n.main.display().to_string(), "hook_event_name": "SessionStart",
+                       "source": "compact"})
+    .to_string();
+    let started = Instant::now();
+    let (code, out, err) = hook_run(&n, &n.main, &input, &[]);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{err}");
+    let context = hook_context(&out);
+    assert_eq!(kept_talk(&state), before);
+    let list = talk_ok(&n, &["load", "--list"], Some("s1"));
+    (context, list)
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_hook_compact_asks_for_one_day_when_the_newest_day_is_large() {
+    let ask = |days: &str| {
+        format!("blt-loop navigate load --days {days} and read the file it names, whole.")
+    };
+    let (context, list) = hook_days_for("navhook59", 59 * 1024);
+    assert!(context.ends_with(&ask("2")), "{context}");
+    assert!(list.starts_with("2026-12-15 59 KB\n"), "{list}");
+    let (context, list) = hook_days_for("navhook60", 59 * 1024 + 1);
+    assert!(context.ends_with(&ask("1")), "{context}");
+    assert!(list.starts_with("2026-12-15 60 KB\n"), "{list}");
+
+    let (n, _git) = Navigator::new("navhookfresh");
+    n.ok(&["make"]);
+    let big = "y".repeat(70 * 1024);
+    let path = talk_transcript(&n, "s1", &[("u1", "2026-12-15T22:00:00Z", "user", &big)]);
+    talk_ok(&n, &[], Some("s1"));
+    let list = talk_ok(&n, &["load", "--list"], Some("s1"));
+    assert!(list.starts_with("2026-12-15 71 KB\n"), "{list}");
+    talk_transcript(
+        &n,
+        "s1",
+        &[
+            ("u1", "2026-12-15T22:00:00Z", "user", &big),
+            ("u2", "2026-12-16T00:10:00Z", "user", "after midnight"),
+        ],
+    );
+    let state = talk_state(&n);
+    let before = kept_talk(&state);
+    let input = json!({"session_id": "s1", "transcript_path": path.display().to_string(),
+                       "cwd": n.main.display().to_string(), "hook_event_name": "SessionStart",
+                       "source": "compact"})
+    .to_string();
+    let (code, out, err) = hook_run(&n, &n.main, &input, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(hook_context(&out).ends_with(&ask("2")), "{out}");
+    assert_eq!(kept_talk(&state), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_shows_an_image_of_the_person() {
+    let (n, _git) = Navigator::new("navloadimage");
+    n.ok(&["make"]);
+    let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}});
+    let time = |minute: u32| format!("2026-12-15T10:{minute:02}:00Z");
+    let user = |id: &str, minute: u32, content: Value| {
+        json!({"type": "user", "uuid": id, "timestamp": time(minute),
+               "message": {"role": "user", "content": content}})
+    };
+    let said = |id: &str, minute: u32, text: &str| {
+        json!({"type": "assistant", "uuid": id, "timestamp": time(minute),
+               "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+    };
+    let path = n.home.join("claude/projects/project/s1.jsonl");
+    nav_write_jsonl(
+        &path,
+        &[
+            user("u1", 0, json!([image.clone()])),
+            said("a1", 1, "answer to the image"),
+            user(
+                "u2",
+                2,
+                json!([{"type": "text", "text": "look at this"}, image.clone()]),
+            ),
+            said("a2", 3, "answer to both"),
+            json!({"type": "attachment", "uuid": "q1", "timestamp": time(4),
+                   "attachment": {"type": "queued_command", "commandMode": "prompt",
+                                  "prompt": [image, {"type": "text", "text": "queued words"}]}}),
+            said("a3", 5, "answer to the queued words"),
+        ],
+    );
+    talk_ok(&n, &[], Some("s1"));
+    talk_ok(&n, &["load"], Some("s1"));
+    let state = talk_state(&n);
+    let text = fs::read_to_string(state.join("load/claude-s1.md")).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{LOAD_FRAME}{}\n## 10:00 person\n[image]\n\n## 10:01 navigator\nanswer to the image\n\n## 10:02 person\nlook at this\n\n## 10:02 person\n[image]\n\n## 10:03 navigator\nanswer to both\n\n## 10:04 person\n[image]\n\n## 10:04 person\nqueued words\n\n## 10:05 navigator\nanswer to the queued words\n",
+            day_head(&state, "2026-12-15", "s1", &path)
+        )
+    );
+
+    let codex_home = n.home.join("codex");
+    let codex = codex_home.join("sessions/2026/12/16/rollout-2026-12-16T10-00-00-cx1.jsonl");
+    nav_write_jsonl(
+        &codex,
+        &[
+            json!({"timestamp": "2026-12-16T10:00:00Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}}),
+            json!({"timestamp": "2026-12-16T10:01:00Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "codex words"}, {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}}),
+        ],
+    );
+    let codex_env = [
+        ("TZ", "UTC"),
+        ("CODEX_THREAD_ID", "cx1"),
+        ("CODEX_HOME", codex_home.to_str().unwrap()),
+    ];
+    let (code, _, err) = nav_run_env(&n, &[], &codex_env);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _, err) = nav_run_env(&n, &["load", "--day", "2026-12-16"], &codex_env);
+    assert_eq!(code, Some(0), "{err}");
+    let text = fs::read_to_string(state.join("load/codex-cx1.md")).unwrap();
+    assert!(
+        text.ends_with("\n## 10:00 person\n[image]\n\n## 10:01 person\ncodex words\n\n## 10:01 person\n[image]\n"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_navigator_role_session_is_not_registered_and_keeps_nothing() {
     let (n, _git) = Navigator::new("navtalkrole");
@@ -59987,10 +60548,7 @@ fn loop_navigator_role_session_is_not_registered_and_keeps_nothing() {
         assert!(!out.contains("role words"), "{out}");
     }
     assert_eq!(fs::read_to_string(state.join("sessions")).unwrap(), before);
-    assert_eq!(
-        fs::read_to_string(state.join("started")).unwrap(),
-        "claude:s1\n"
-    );
+    assert!(!state.join("started").exists());
     let loaded = fs::read_dir(state.join("loaded"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -60076,7 +60634,7 @@ fn loop_navigator_reads_no_old_numbered_state_and_keeps_it() {
         "s1",
         &[("u1", "2026-12-15T10:00:00Z", "user", "words of today")],
     );
-    talk_ok(&n, &["load", "--list"], Some("s1"));
+    talk_ok(&n, &[], Some("s1"));
     let state = talk_state(&n);
     let old_state = b"# Navigator state 1\n- Date: 2026-12-01\n- INSTRUCTION: OLD-STATE-MARKER go on\n\nOLD-STATE-MARKER talk\n";
     for name in ["1.txt", "2.txt"] {
@@ -81261,6 +81819,8 @@ fn save_fake_navigator_state(n: &Navigator, instruction: &str) {
         ("CLAUDE_CODE_SESSION_ID", "s1"),
         ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
     ];
+    let (code, _, err) = nav_run_env(n, &[], &env);
+    assert_eq!(code, Some(0), "{instruction}: {err}");
     let (code, out, err) = nav_run_env(n, &["load", "--list"], &env);
     assert_eq!(code, Some(0), "{instruction}: {err}");
     assert!(out.ends_with("Total: 1 KB\n"), "{out}");
@@ -81300,7 +81860,12 @@ fn snapshot_tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u
 #[test]
 fn loop_navigator_shared_not_set_header_line() {
     let (n, _git) = Navigator::new("navshared-hint");
-    let header_of = |out: &str| out.split("\n--- ").next().unwrap().to_string();
+    let header_of = |out: &str| {
+        let notes = out
+            .split_once("\n--- notes ---\n\n")
+            .map_or(out, |(_, notes)| notes);
+        notes.split("\n--- ").next().unwrap().to_string()
+    };
     let expected_none = "Shared notes: not set; ask the person (blt-loop navigate shared DIR or blt-loop navigate shared --no)\n";
     let missing_head = header_of(&n.ok(&[]));
     assert!(!missing_head.contains("Shared notes:"), "{missing_head}");

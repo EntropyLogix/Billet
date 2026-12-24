@@ -1,8 +1,10 @@
 use super::talk;
 use crate::session;
+use serde_json::Value;
+use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 fn find_claude(sid: Option<&str>, current_dir: &Path) -> Option<PathBuf> {
@@ -179,6 +181,27 @@ fn file_mentions(path: &Path, needle: &str) -> bool {
     String::from_utf8_lossy(&buffer[..read]).contains(needle)
 }
 
+pub(super) fn transcript_dirs(path: &Path) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let Ok(file) = fs::File::open(path) else {
+        return out;
+    };
+    for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
+        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        for cwd in [&record["cwd"], &record["payload"]["cwd"]] {
+            if let Some(cwd) = cwd.as_str()
+                && seen.insert(cwd.to_string())
+            {
+                out.push(PathBuf::from(cwd));
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn state_dir(root: &Path) -> PathBuf {
     let scope = crate::session_state::root_hash(root).unwrap_or_else(|| path_hash(root));
     crate::session_state::state_root()
@@ -227,16 +250,6 @@ pub(super) fn current_session() -> Option<talk::Session> {
         sid: sid.to_string(),
         path: find_transcript(agent, Some(sid)).unwrap_or_default(),
     })
-}
-
-pub(super) fn mark_start(root: &Path, id: &str) {
-    if role_session() {
-        return;
-    }
-    let dir = state_dir(root);
-    if fs::create_dir_all(&dir).is_ok() {
-        let _ = fs::write(dir.join("started"), format!("{id}\n"));
-    }
 }
 
 fn path_hash(path: &Path) -> String {

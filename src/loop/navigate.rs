@@ -2349,6 +2349,12 @@ impl Nav {
         let path = path_bytes(&real).into_owned();
         let shown = self.show(&path);
         let listen_always = self.loop_file.navigator_listen(&self.root) == "always";
+        let listening = channel::own_listening(&self.root_path);
+        let talk_mode = self
+            .loop_file
+            .navigator_talk(&self.root)
+            .unwrap_or("ask")
+            .to_string();
         let cruise_paths = crate::engine::CruisePaths::new(&self.root_path);
         let cruise_active = cruise_paths.settings.is_file() && !cruise_paths.end.is_file();
         let loop_name = self.loop_name.clone();
@@ -2366,7 +2372,14 @@ impl Nav {
                 &snapshot.messages,
                 snapshot.older,
             ));
-            if listen_always {
+            out.extend_from_slice(&cat(&[b"Talk: ", talk_mode.as_bytes(), b"\n"]));
+            if listening && listen_always {
+                out.extend_from_slice(b"Listen: always; a wait runs now, do not start another\n");
+            } else if listening {
+                out.extend_from_slice(
+                    b"Listen: start; a wait runs now, do not ask the person for another\n",
+                );
+            } else if listen_always {
                 let wait_cmd = if cruise_active {
                     b" navigate cruise --wait\n".as_slice()
                 } else {

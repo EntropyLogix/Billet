@@ -1044,6 +1044,11 @@ pub(crate) fn with_read<T>(
     result
 }
 
+pub(crate) fn own_listening(root: &Path) -> bool {
+    let state_root = session_state::state_root();
+    writer_id_at(&state_root, root).is_ok_and(|(writer, _)| listening_now_at(&state_root, &writer))
+}
+
 pub(crate) fn begin_listen(dir: &[u8], root: &Path) -> Result<ListenGuard, ChannelError> {
     let state_root = session_state::state_root();
     let (writer, _) = writer_id_at(&state_root, root)?;

@@ -283,17 +283,28 @@ fn fmt_ts(ts: Option<&str>) -> String {
     let Some(ts) = ts.map(str::trim).filter(|ts| !ts.is_empty()) else {
         return "?".to_string();
     };
-    let bytes = ts.as_bytes();
-    if ts.is_ascii()
-        && bytes.len() >= 16
-        && bytes[10] == b'T'
-        && bytes[13] == b':'
-        && &bytes[4..5] == b"-"
-    {
-        format!("{} {}", &ts[..10], &ts[11..16])
-    } else {
-        ts.to_string()
+    match ts.is_ascii().then(|| talk::epoch_of(ts)).flatten() {
+        Some(epoch) => local_stamp(epoch),
+        None => ts.to_string(),
     }
+}
+
+fn local_stamp(epoch: i64) -> String {
+    let (day, time) = talk::local(epoch);
+    format!("{day} {time}")
+}
+
+fn project_issue_ids(root: &Path) -> Vec<String> {
+    let registry = env::var_os("BLT_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() || path.exists())
+        .unwrap_or_else(|| root.join(".blt"));
+    let prefix = crate::stats::registry_prefix(&registry);
+    billet::usable_issue_numbers(&registry)
+        .into_iter()
+        .map(|number| billet::issue::handle(&prefix, number))
+        .collect()
 }
 
 fn cap(text: &str, limit: usize) -> String {
@@ -1952,9 +1963,7 @@ fn render(
     if data.issues.is_empty() {
         out.push_str("- none\n");
     } else {
-        for issue in &data.issues {
-            out.push_str(&format!("- {issue}\n"));
-        }
+        out.push_str(&format!("- {}\n", data.issues.join(", ")));
     }
     out.push_str("\n## Background tasks still running\n");
     let active = data.active_backgrounds();
@@ -2011,6 +2020,28 @@ fn render(
         }
     }
     out.trim_end().to_string() + "\n"
+}
+
+const EXCHANGES_HEADING: &[u8] = b"## Recent exchanges (oldest first)";
+
+fn without_exchanges(bytes: &[u8]) -> Vec<u8> {
+    let at = bytes
+        .windows(EXCHANGES_HEADING.len())
+        .enumerate()
+        .find(|(index, window)| {
+            *window == EXCHANGES_HEADING && (*index == 0 || bytes[index - 1] == b'\n')
+        })
+        .map(|(index, _)| index);
+    match at {
+        Some(index) => {
+            let mut out = bytes[..index].to_vec();
+            while out.ends_with(b"\n\n") {
+                out.pop();
+            }
+            out
+        }
+        None => bytes.to_vec(),
+    }
 }
 
 fn branch_at(dir: &Path) -> Option<String> {
@@ -2310,7 +2341,9 @@ impl Nav {
                 .and_then(|sessions| talk::refresh(&dir, &sessions))
                 .map_err(|error| self.talk_error(&dir, &error))?;
         }
-        let date = billet::clock::now_stamp();
+        let date = local_stamp(billet::clock::unix_now());
+        let known = project_issue_ids(&self.root_path);
+        data.issues.retain(|issue| known.contains(issue));
         let mut number = next_number(&dir);
         let path = loop {
             let text = render(
@@ -2491,6 +2524,11 @@ impl Nav {
         };
         self.show_start_once()?;
         self.emit(format!("--- saved state {number} ---\n\n").as_bytes());
+        let bytes = if talk.is_some() {
+            without_exchanges(&bytes)
+        } else {
+            bytes
+        };
         self.emit(&bytes);
         if !bytes.ends_with(b"\n") {
             self.emit(b"\n");

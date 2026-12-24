@@ -55616,7 +55616,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     let (n, _git) = Navigator::new("navlang");
     let out = n.ok(&[]);
     assert!(!out.contains("Language:"), "{out}");
-    assert!(!out.to_lowercase().contains("language"), "{out}");
+    assert!(!out.to_lowercase().contains("language setting"), "{out}");
     let err = n.refused(&["language", "Polish"]);
     assert!(
         err.starts_with("blt-loop: unknown navigator command: language\n"),
@@ -57650,7 +57650,11 @@ fn loop_navigator_role_text_and_docs() {
             "session one {id} {role_name}: {stderr}"
         );
     }
-    assert!(!role.to_lowercase().contains("language"), "{role}");
+    assert!(!role.to_lowercase().contains("language setting"), "{role}");
+    assert!(
+        role.contains("Keep key words of the person in their own language, in quotes."),
+        "{role}"
+    );
     for banned in [
         "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",
     ] {
@@ -58848,9 +58852,55 @@ fn loop_navigator_work_contract_commands_work_in_order() {
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_save_keeps_issue_ids_when_one_registry_file_is_bad() {
+    let (n, _git) = Navigator::new("navsavebadfile");
+    n.ok(&["make"]);
+    ok(&n.main, &["add", "one"]);
+    ok(&n.main, &["add", "two"]);
+    fs::write(n.main.join(".blt/open/broken.md"), "not an issue\n").unwrap();
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    let transcript = claude.join("projects/project/s1.jsonl");
+    let lines = vec![
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T10:00:00.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "sessionId": "s1",
+            "message": {"role": "user", "content": [{"type": "text", "text": "question"}]}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T10:00:05.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m1", "role": "assistant", "content": [
+                {"type": "tool_use", "id": "b1", "name": "Bash",
+                 "input": {"command": "blt note B1 'work' && echo B2 SHA-256"}}
+            ]}
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let (code, _out, err) = nav_run_env(&n, &["save", "continue"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, out, err) = nav_run_env(&n, &["load"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("- B1, B2\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_save_and_load_claude_session() {
     let (n, _git) = Navigator::new("navsaveclaude");
     n.ok(&["make"]);
+    ok(&n.main, &["add", "one"]);
+    ok(&n.main, &["add", "two"]);
     let main = n.main.to_string_lossy().to_string();
     let claude = n.home.join("claude");
     let transcript = claude.join("projects/project/s1.jsonl");
@@ -58875,7 +58925,7 @@ fn loop_navigator_save_and_load_claude_session() {
                 {"type": "tool_use", "id": "w1", "name": "Write",
                  "input": {"file_path": format!("{main}/src/a.rs"), "content": "x"}},
                 {"type": "tool_use", "id": "b1", "name": "Bash",
-                 "input": {"command": "blt note B12 'work' && echo B34"}},
+                 "input": {"command": "blt note B1 'work' && echo B2 SHA-256 P1 A12"}},
                 {"type": "tool_use", "id": "t1", "name": "TaskCreate",
                  "input": {"subject": "review the notes", "description": "long"}}
             ]}
@@ -58983,8 +59033,7 @@ fn loop_navigator_save_and_load_claude_session() {
         &format!("Working folder: {main}"),
         "Branch: main",
         "src/a.rs",
-        "B12",
-        "B34",
+        "- B1, B2\n",
         "first question",
         "first answer",
         "/blt-loop navigate",
@@ -59000,6 +59049,10 @@ fn loop_navigator_save_and_load_claude_session() {
     );
     assert!(!out.contains("SECRET_WRITE_OUTPUT"), "{out}");
     assert!(!out.contains("SECRET_SHELL_OUTPUT"), "{out}");
+    for word in ["SHA-256", "P1", "A12"] {
+        assert!(!out.contains(&format!("- {word}")), "{word}: {out}");
+        assert!(!out.contains(&format!(", {word}")), "{word}: {out}");
+    }
 
     let err = n.refused(&["load", "2"]);
     assert!(
@@ -59298,9 +59351,14 @@ fn loop_navigator_talk_options_and_setting() {
     assert_eq!(plain, format!("{start}--- saved state 2 ---\n\n{saved}"));
 
     let one = talk_ok(&n, &["load", "--talk"], None);
+    let kept = saved
+        .split("## Recent exchanges")
+        .next()
+        .unwrap()
+        .trim_end();
     assert!(
         one.starts_with(&format!(
-            "{start}--- saved state 2 ---\n\n{saved}\n--- talk ---\n"
+            "{start}--- saved state 2 ---\n\n{kept}\n\n--- talk ---\n"
         )),
         "{one}"
     );
@@ -59722,6 +59780,8 @@ fn loop_navigator_talk_help_and_loop_file_check() {
 fn loop_navigator_save_and_load_codex_session() {
     let (n, _git) = Navigator::new("navsavecodex");
     n.ok(&["make"]);
+    ok(&n.main, &["add", "one"]);
+    ok(&n.main, &["add", "two"]);
     let main = n.main.to_string_lossy().to_string();
     let codex = n.home.join("codex");
     let transcript = codex.join("sessions/2026/12/16/rollout-2026-12-16T10-00-00-c1.jsonl");
@@ -59759,7 +59819,7 @@ fn loop_navigator_save_and_load_codex_session() {
         json!({
             "type": "response_item",
             "payload": {"type": "function_call", "name": "exec_command", "call_id": "e1",
-                        "arguments": "{\"cmd\":\"blt note B34 work\"}"}
+                        "arguments": "{\"cmd\":\"blt note B2 work SHA-256\"}"}
         }),
         json!({
             "type": "response_item",
@@ -59802,7 +59862,7 @@ fn loop_navigator_save_and_load_codex_session() {
         &format!("Working folder: {main}"),
         "Branch: main",
         "src/codex.rs",
-        "B34",
+        "- B2\n",
         "codex question",
         "codex reply",
         "check the notes",
@@ -59821,6 +59881,8 @@ fn loop_navigator_save_and_load_codex_session() {
 fn loop_navigator_save_and_load_agy_session() {
     let (n, _git) = Navigator::new("navsaveagy");
     n.ok(&["make"]);
+    ok(&n.main, &["add", "one"]);
+    ok(&n.main, &["add", "two"]);
     let main = n.main.to_string_lossy().to_string();
     let agy = n.home.join("agy");
     let transcript = agy.join("brain/a1/.system_generated/logs/transcript.jsonl");
@@ -59843,7 +59905,7 @@ fn loop_navigator_save_and_load_agy_session() {
                 {"name": "edit_file", "args": {"Path": format!("\"{main}/src/agy.rs\"")}},
                 {"name": "write_file", "args": {"Path": format!("\"{main}/lib/other.rs\"")}},
                 {"name": "update_steps", "args": {"steps": "[{\"status\":\"completed\",\"title\":\"check the notes\"},{\"status\":\"in_progress\",\"title\":\"write the notes\"}]"}},
-                {"name": "run_command", "args": {"CommandLine": "\"blt note B34 work\""}}
+                {"name": "run_command", "args": {"CommandLine": "\"blt note B2 work SHA-256\""}}
             ]
         }),
         json!({"step_index": 2, "type": "GENERIC", "content": "OK"}),
@@ -59932,7 +59994,7 @@ fn loop_navigator_save_and_load_agy_session() {
         "Branch: main",
         "src/agy.rs",
         "lib/other.rs",
-        "B34",
+        "- B2\n",
         "/blt-loop navigate",
         "agy reply",
         "[completed] check the notes",
@@ -59957,6 +60019,7 @@ fn loop_navigator_save_and_load_agy_session() {
 fn loop_navigator_save_lists_background_tasks_task_state_and_slash_reply() {
     let (n, _git) = Navigator::new("navsavebackground");
     n.ok(&["make"]);
+    ok(&n.main, &["add", "one"]);
     let main = n.main.to_string_lossy().to_string();
     let claude = n.home.join("claude");
     let transcript = claude.join("projects/project/bg.jsonl");
@@ -59979,7 +60042,7 @@ fn loop_navigator_save_lists_background_tasks_task_state_and_slash_reply() {
                 {"type": "tool_use", "id": "bg2", "name": "Bash",
                  "input": {"command": "echo finished_bg", "run_in_background": true}},
                 {"type": "tool_use", "id": "sh1", "name": "Bash",
-                 "input": {"command": "blt note B77 work"}},
+                 "input": {"command": "blt note B1 work"}},
                 {"type": "tool_use", "id": "todo1", "name": "TodoWrite",
                  "input": {"todos": [
                      {"content": "first task", "status": "completed"},
@@ -60053,7 +60116,7 @@ fn loop_navigator_save_lists_background_tasks_task_state_and_slash_reply() {
     let saved = fs::read_to_string(&found[0]).unwrap();
     for needle in [
         "sleep 100",
-        "B77",
+        "B1",
         "first task",
         "[completed] first task",
         "[in_progress] second task",
@@ -85104,6 +85167,142 @@ fn loop_navigator_channel_shared_isolation_and_load() {
         .unwrap();
     let own_state: Value = serde_json::from_slice(&fs::read(&own_state_path).unwrap()).unwrap();
     assert!(own_state["seen"].as_str().is_some_and(|s| !s.is_empty()));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_start_shows_talk_and_a_running_wait() {
+    let (n, _git) = Navigator::new("navwaitstart");
+    let chan_dir = n.main.parent().unwrap().join("wait-chan");
+    n.ok(&["make"]);
+    n.ok(&["channel", chan_dir.to_str().unwrap()]);
+    n.ok(&["listen", "always"]);
+    let idle = n.ok(&[]);
+    assert!(idle.contains("Talk: ask\n"), "{idle}");
+    assert!(
+        idle.contains(
+            "Listen: always; start now in the background: blt-loop navigate inbox --wait"
+        ),
+        "{idle}"
+    );
+    n.ok(&["talk", "free"]);
+    assert!(n.ok(&[]).contains("Talk: free\n"));
+    let mut waiter = nav_cmd_agent(&n, &n.main, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut running = String::new();
+    for _ in 0..100 {
+        running = n.ok(&[]);
+        if running.contains("a wait runs now") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = waiter.kill();
+    let _ = waiter.wait();
+    assert!(
+        running.contains("Listen: always; a wait runs now, do not start another\n"),
+        "{running}"
+    );
+    assert!(
+        !running.contains("start now in the background"),
+        "{running}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_start_with_listen_start_says_a_wait_runs() {
+    let (n, _git) = Navigator::new("navwaitliststart");
+    let chan_dir = n.main.parent().unwrap().join("wait-chan-start");
+    n.ok(&["make"]);
+    n.ok(&["channel", chan_dir.to_str().unwrap()]);
+    n.ok(&["listen", "start"]);
+    let idle = n.ok(&[]);
+    assert!(!idle.contains("a wait runs now"), "{idle}");
+    let mut waiter = nav_cmd_agent(&n, &n.main, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut running = String::new();
+    for _ in 0..100 {
+        running = n.ok(&[]);
+        if running.contains("a wait runs now") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = waiter.kill();
+    let _ = waiter.wait();
+    assert!(
+        running.contains("Listen: start; a wait runs now, do not ask the person for another\n"),
+        "{running}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_uses_local_time_and_load_with_talk_drops_exchanges() {
+    let (n, _git) = Navigator::new("navsavelocal");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    nav_write_jsonl(
+        &claude.join("projects/project/s1.jsonl"),
+        &[
+            json!({
+                "type": "user",
+                "timestamp": "2026-12-16T10:00:00.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "sessionId": "s1",
+                "message": {"role": "user", "content": "local question"}
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-16T10:00:05.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "message": {"id": "m1", "role": "assistant", "content": [
+                    {"type": "text", "text": "local answer"}
+                ]}
+            }),
+        ],
+    );
+    let env = [
+        ("TZ", "XXX-5:30"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-20T20:00:00Z"),
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let (code, out, err) = nav_run_env(&n, &["save"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    let (code, plain, err) = nav_run_env(&n, &["load"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(plain.contains("- Date: 2026-12-21 01:30\n"), "{plain}");
+    assert!(plain.contains("### Person (2026-12-16 15:30)\n"), "{plain}");
+    assert!(
+        plain.contains("## Recent exchanges (oldest first)"),
+        "{plain}"
+    );
+    assert!(plain.contains("local answer"), "{plain}");
+    let (code, talk, err) = nav_run_env(&n, &["load", "--talk"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(talk.contains("- Date: 2026-12-21 01:30\n"), "{talk}");
+    assert!(!talk.contains("## Recent exchanges"), "{talk}");
+    assert!(
+        !talk.contains("### Agent (last response in this turn)"),
+        "{talk}"
+    );
+    assert!(
+        talk.contains("## Task list") || talk.contains("## Background tasks"),
+        "{talk}"
+    );
 }
 
 #[cfg(unix)]

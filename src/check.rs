@@ -171,6 +171,10 @@ impl Snapshot {
     }
 }
 
+pub fn usable_issue_numbers(billet: &Path) -> Vec<u64> {
+    scan(billet).issues().map(|issue| issue.number).collect()
+}
+
 fn rel(place: Place, name: &std::ffi::OsStr) -> PathBuf {
     PathBuf::from(".blt").join(place.dir()).join(name)
 }

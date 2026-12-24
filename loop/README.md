@@ -859,7 +859,10 @@ with `ask`, a navigator asks before `say --allow TEXT`; direct `say TEXT` from
 the person and `say --person TEXT` need no `--allow`. Set listening with
 `blt-loop navigate listen start|always`: `always` lets the navigator start and
 restart `inbox --wait` (or `cruise --wait` during a cruise run) in the
-background. Start and load show the channel section and unread messages.
+background. Start and load show the channel section and unread messages, the
+`Talk:` setting and, when a wait of this project already runs (with either
+`listen` setting), a line that says so; then the navigator starts no other
+and asks the person for none.
 
 `blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]]`
 runs issues in the background engine, in the cruise mode of
@@ -1053,10 +1056,10 @@ in the repository or the notes. For `agy`, the transcript is
 `$ANTIGRAVITY_APP_DATA_DIR/brain/ID/.system_generated/logs/transcript.jsonl`
 (`~/.gemini/antigravity-cli/...` when the variable is not set). The text
 has the session ID, working folder, branch, files changed in the session,
-issue IDs that shell commands named,
+issue IDs of this project that shell commands named (on one line),
 background tasks that had not ended at save time with their commands, the
 last state of the task list, the last exchanges between the person and the
-agent (no tool output), and the INSTRUCTION. The new session checks the
+agent (no tool output), and the INSTRUCTION. Times are local. The new session checks the
 background tasks before it starts work. Save keeps the 10 newest saved
 states of the project and removes older ones after it writes the new state.
 It removes no other file. It does not use a saved number again. Save prints
@@ -1068,6 +1071,8 @@ state in an open thread.
 loads state N. Both print the same start output as `blt-loop navigate`
 (header, index, open threads and role text), then `--- saved state N ---`
 and the saved state. The INSTRUCTION is near the top of the saved state.
+With `--talk`, the state is printed without `Recent exchanges`, as the talk
+holds them.
 `blt-loop navigate load --list` lists the saved states, newest first, one
 short line for each with number, date and the start of the INSTRUCTION. It
 loads nothing. If no saved state exists, `load` and `load --list` say so

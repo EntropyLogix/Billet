@@ -1,5 +1,5 @@
 mod check;
-pub use check::{ProblemKind, problem_kinds};
+pub use check::{ProblemKind, problem_kinds, usable_issue_numbers};
 pub mod clock;
 pub mod commands;
 pub mod completion;

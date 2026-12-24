@@ -40,7 +40,7 @@ pub(crate) fn stats_on(root: &Path) -> bool {
     config::read_loop_file(root, "").stats_on()
 }
 
-fn registry_prefix(registry: &Path) -> String {
+pub(crate) fn registry_prefix(registry: &Path) -> String {
     let Ok(bytes) = fs::read(registry.join("config.json")) else {
         return "B".to_string();
     };

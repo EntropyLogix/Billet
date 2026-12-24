@@ -646,7 +646,7 @@ fn agy(record: &Value, out: &mut Reader) {
     }
 }
 
-fn epoch_of(raw: &str) -> Option<i64> {
+pub(super) fn epoch_of(raw: &str) -> Option<i64> {
     let raw = raw.trim();
     let base = billet::clock::parse_unix(&format!("{}Z", raw.get(..19)?))?;
     let rest = &raw[19..];
@@ -664,7 +664,7 @@ fn epoch_of(raw: &str) -> Option<i64> {
 }
 
 #[cfg(unix)]
-fn local(epoch: i64) -> (String, String) {
+pub(super) fn local(epoch: i64) -> (String, String) {
     use std::ffi::{c_char, c_int, c_long};
     #[repr(C)]
     struct Tm {
@@ -708,7 +708,7 @@ fn local(epoch: i64) -> (String, String) {
 }
 
 #[cfg(windows)]
-fn local(epoch: i64) -> (String, String) {
+pub(super) fn local(epoch: i64) -> (String, String) {
     use std::ffi::c_int;
     #[repr(C)]
     struct Tm {
@@ -746,7 +746,7 @@ fn local(epoch: i64) -> (String, String) {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn local(epoch: i64) -> (String, String) {
+pub(super) fn local(epoch: i64) -> (String, String) {
     utc(epoch)
 }
 

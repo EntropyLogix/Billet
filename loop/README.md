@@ -852,14 +852,19 @@ project edits.
 The navigator channel is separate from shared notes. Set it with
 `blt-loop navigate channel DIR`, or refuse it with `blt-loop navigate channel --no`.
 With no option, `blt-loop navigate channel` lists writers, who listens now,
-and unread counts. `blt-loop navigate say TEXT [--wake NAME[,NAME...]|all]`
+and unread counts. `blt-loop navigate say [--wake NAME[,NAME...]|all] [--] TEXT`
 and `blt-loop navigate inbox [--wait]` use the channel directory. Every
 navigator sees every message. `say TEXT` wakes nobody: the others read it
 with their next wake, start, load or cruise return. `--wake` wakes the named
 navigators, `--wake all` wakes all; an unknown name is refused with the list
-of names. A waiting `inbox --wait` or `cruise --wait` returns only for a
-message that names it. The tool signs a navigator's message with its project
-name and the person's message with `person, PROJECT`. Set talk permission with
+of names. An argument that starts with `--` and is not `--wake` is refused
+with the usage, and nothing is sent. `--` ends the options: all after it is
+text. An option inside one quoted text argument is text (`say "use --person"`
+is sent). `say` names who is woken now and who reads later: `NAME (listens)`
+for a navigator that listens and `NAME (seen TIME)` for the others. A waiting
+`inbox --wait` or `cruise --wait` returns only for a message that names it.
+The tool signs a navigator's message with its project name and the person's
+message with `person, PROJECT`. Set talk permission with
 `blt-loop navigate talk ask|free`: with `ask`, a navigator asks the person
 before it sends `say`. Set listening with
 `blt-loop navigate listen start|always`: `always` lets the navigator start and

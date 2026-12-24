@@ -32890,7 +32890,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate channel --no",
             "navigate listen start|always",
             "navigate talk ask|free",
-            "navigate say TEXT [--wake NAME[,NAME...]|all]",
+            "navigate say [--wake NAME[,NAME...]|all] [--] TEXT",
             "navigate inbox [--wait]",
             "navigate commit",
             "navigate chapter NAME TEXT",
@@ -85729,6 +85729,7 @@ fn loop_navigator_channel_say_wakes_only_the_named_navigators() {
     assert!(plain.contains("Message 1 sent as wk-a\n"), "{plain}");
     assert!(plain.contains("Woken now: none\n"), "{plain}");
     assert!(plain.contains("Reads later: "), "{plain}");
+    let writer_a = find_writer_jsonl(&chan.join("channel"), "plain one");
 
     let mut wait_b = nav_cmd_agent(&n, b, &["inbox", "--wait"], true)
         .stdout(Stdio::piped())
@@ -85740,7 +85741,11 @@ fn loop_navigator_channel_say_wakes_only_the_named_navigators() {
         assert!(Instant::now() < deadline, "wait did not start");
         std::thread::sleep(Duration::from_millis(25));
     }
-    nav_ok_agent(&n, a, &["say", "plain two", "--wake", "wk-c,d"], true);
+    let plain_two = nav_ok_agent(&n, a, &["say", "plain two", "--wake", "wk-c,d"], true);
+    assert!(plain_two.contains("wk-b (listens)"), "{plain_two}");
+    assert!(plain_two.contains("wk-c,d (seen "), "{plain_two}");
+    assert_eq!(plain_two.matches("(seen ").count(), 2, "{plain_two}");
+    assert!(!plain_two.contains("seen listens now"), "{plain_two}");
     std::thread::sleep(Duration::from_millis(600));
     assert!(
         wait_b.try_wait().unwrap().is_none(),
@@ -85777,6 +85782,38 @@ fn loop_navigator_channel_say_wakes_only_the_named_navigators() {
     let (code, _, _) = n.output(nav_cmd_agent(&n, a, &["say", "x", "--wake"], true));
     assert_eq!(code, Some(2));
     assert!(!nav_ok_agent(&n, all, &["inbox"], true).contains("refused"));
+
+    let before_options = fs::read(&writer_a).unwrap();
+    let usage = format!("blt-loop: {}\n", loop_help::NAVIGATE_USAGE);
+    for args in [
+        vec!["say", "--person", "TEXT"],
+        vec!["say", "--allow", "TEXT"],
+        vec!["say", "--wakeup", "NAME", "TEXT"],
+        vec!["say", "TEXT", "--wakeup", "NAME"],
+        vec!["say", "--wake", "all", "--person", "TEXT"],
+        vec!["say", "--wake", "--person", "TEXT"],
+    ] {
+        let (code, out, err) = n.output(nav_cmd_agent(&n, a, &args, true));
+        assert_eq!(code, Some(2), "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert_eq!(err, usage, "{args:?}");
+        assert_eq!(fs::read(&writer_a).unwrap(), before_options, "{args:?}");
+    }
+
+    let dashed = nav_ok_agent(&n, a, &["say", "--", "--person", "TEXT"], true);
+    assert!(dashed.contains(" sent as wk-a\n"), "{dashed}");
+    let literal = nav_ok_agent(&n, a, &["say", "--", "--wake", "all"], true);
+    assert!(literal.contains("Woken now: none\n"), "{literal}");
+    let quoted = nav_ok_agent(&n, a, &["say", "use --person"], true);
+    assert!(quoted.contains(" sent as wk-a\n"), "{quoted}");
+    let sent = nav_ok_agent(&n, all, &["inbox"], true);
+    for text in ["--person TEXT", "--wake all", "use --person"] {
+        assert!(
+            sent.lines()
+                .any(|line| line.ends_with(&format!(": {text}"))),
+            "{text}: {sent}"
+        );
+    }
 
     let everyone = nav_ok_agent(&n, a, &["say", "--wake", "all", "to all"], true);
     assert!(everyone.contains("Woken now: none\n"), "{everyone}");

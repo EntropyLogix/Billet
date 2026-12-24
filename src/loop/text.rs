@@ -102,7 +102,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate channel --no
     blt-loop navigate listen start|always
     blt-loop navigate talk ask|free
-    blt-loop navigate say TEXT [--wake NAME[,NAME...]|all]
+    blt-loop navigate say [--wake NAME[,NAME...]|all] [--] TEXT
     blt-loop navigate inbox [--wait]
     blt-loop navigate commit
     blt-loop navigate chapter NAME TEXT

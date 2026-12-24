@@ -1182,7 +1182,7 @@ fn touch_seen(dir: &[u8], root: &Path) -> Result<(), ChannelError> {
 pub(crate) struct Sent {
     pub signature: String,
     pub woken: Vec<String>,
-    pub later: Vec<(String, String)>,
+    pub later: Vec<(String, Option<String>)>,
 }
 
 fn named_ids(names: &[(String, String)], spec: &str) -> Vec<Vec<String>> {
@@ -1272,8 +1272,8 @@ pub(crate) fn say_recipients(
                 .next_start
                 .iter()
                 .find(|(other, _)| other == name)
-                .map_or("listens now", |(_, seen)| seen.as_str());
-            later.push((name.clone(), seen.to_string()));
+                .map(|(_, seen)| seen.clone());
+            later.push((name.clone(), seen));
         }
     }
     Ok(Sent {

@@ -1917,16 +1917,26 @@ impl Nav {
     fn say(&mut self, args: &[&[u8]]) -> R<()> {
         let mut words: Vec<&[u8]> = Vec::new();
         let mut spec: Option<&[u8]> = None;
+        let mut options = true;
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
-            if *arg == b"--wake" {
-                match (spec, rest.next()) {
-                    (None, Some(value)) => spec = Some(value),
-                    _ => return Err(deny(&[USAGE])),
+            if options {
+                if *arg == b"--" {
+                    options = false;
+                    continue;
                 }
-            } else {
-                words.push(arg);
+                if *arg == b"--wake" {
+                    match (spec, rest.next()) {
+                        (None, Some(value)) if !value.starts_with(b"--") => spec = Some(value),
+                        _ => return Err(deny(&[USAGE])),
+                    }
+                    continue;
+                }
+                if arg.starts_with(b"--") {
+                    return Err(deny(&[USAGE]));
+                }
             }
+            words.push(arg);
         }
         let text = words.join(&b" "[..]);
         if text.is_empty() {
@@ -1983,7 +1993,10 @@ impl Nav {
             let rows = sent
                 .later
                 .iter()
-                .map(|(name, seen)| format!("{name} (seen {seen})"))
+                .map(|(name, seen)| match seen {
+                    Some(seen) => format!("{name} (seen {seen})"),
+                    None => format!("{name} (listens)"),
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             self.emit(&cat(&[b"Reads later: ", rows.as_bytes(), b"\n"]));

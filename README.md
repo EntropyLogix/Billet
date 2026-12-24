@@ -149,7 +149,7 @@ With Cargo and Rust 1.89 or newer, each of these commands installs `blt` and
 
 ```sh
 cargo install --locked blt         # from crates.io
-cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.5.7
+cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.5.8
 cargo install --path . --locked    # from a checkout
 ```
 

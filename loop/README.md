@@ -550,7 +550,8 @@ unknown key and gives no access.
   home directory, a parent of home, a parent of the project root, and a
   directory that starts with `.` in home, with all inside it (`~/.ssh`,
   `~/.config`, `~/.claude`), and a path with a tab or a newline. A refused entry stops each command that
-  starts or prints a role, and `work`, with a `Next:` line.
+  starts or prints a role, and `work`, with a `Next:` line. `navigate` and
+  `navigate load` go on and show a warning line.
 - When an extra directory is a linked worktree and its common Git
   directory is not in a directory the role gets, a warning names it. Add
   that Git directory to `write`; blt-loop adds nothing.

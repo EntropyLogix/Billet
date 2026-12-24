@@ -1,0 +1,62 @@
+{
+ "unix_only": true,
+ "env": {
+  "CLAUDE_CONFIG_DIR": "${CASE}/claude",
+  "CLAUDECODE": "1",
+  "CLAUDE_CODE_SESSION_ID": "s1"
+ },
+ "stubs": {
+  "blt": [
+   {
+    "args": [
+     "--version"
+    ],
+    "stdout": "blt ${VERSION}\n"
+   }
+  ],
+  "git": [
+   {
+    "args": [
+     "hash-object",
+     "--stdin"
+    ],
+    "stdout": "1111111111111111222222222222222222222222\n"
+   }
+  ]
+ },
+ "setup": [
+  {
+   "mkdir": "work/.blt"
+  },
+  {
+   "write": "work/.blt/config.json",
+   "text": "{}\n"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "mkdir": "claude/projects/project"
+  },
+  {
+   "write": "claude/projects/project/s1.jsonl",
+   "text": "{\"type\":\"user\",\"uuid\":\"u1\",\"timestamp\":\"2026-12-15T10:00:00Z\",\"sessionId\":\"s1\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"private words of the day\"}]}}\n{\"type\":\"assistant\",\"uuid\":\"a1\",\"timestamp\":\"2026-12-15T10:01:00Z\",\"sessionId\":\"s1\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"reply about the code\"}]}}\n"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "navigate",
+    "compact",
+    "2026-12-15"
+   ],
+   "cwd": "work"
+  }
+ ]
+}

@@ -966,7 +966,7 @@ fn utc(epoch: i64) -> (String, String) {
     )
 }
 
-fn kind_name(kind: Kind) -> String {
+pub(crate) fn kind_name(kind: Kind) -> String {
     match kind {
         Kind::Person => "person".to_string(),
         Kind::Navigator(None) => "navigator".to_string(),
@@ -1220,10 +1220,22 @@ pub(crate) fn parse(text: &str) -> Parsed<'_> {
 pub(crate) struct DayFile {
     pub(crate) day: String,
     first: String,
-    sid: String,
+    pub(crate) sid: String,
     pub(crate) key: String,
     pub(crate) path: PathBuf,
     pub(crate) text: String,
+}
+
+#[cfg(test)]
+pub(crate) fn test_day_file(day: &str, sid: &str, text: &str) -> DayFile {
+    DayFile {
+        day: day.to_string(),
+        first: String::new(),
+        sid: sid.to_string(),
+        key: format!("claude:{sid}"),
+        path: PathBuf::from(format!("/state/talks/{day}-claude-{sid}.md")),
+        text: text.to_string(),
+    }
 }
 
 pub(crate) fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
@@ -1296,12 +1308,40 @@ pub(crate) fn has_talk(file: &DayFile) -> bool {
         .any(|part| matches!(part.kind, Kind::Person | Kind::Navigator(_)))
 }
 
-pub(crate) fn reduced(file: &DayFile) -> String {
+pub(crate) struct Kept {
+    pub(crate) kind: Kind,
+    pub(crate) raw: String,
+}
+
+pub(crate) struct Piece {
+    pub(crate) text: String,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) kept: Option<Kept>,
+}
+
+pub(crate) struct Pieces {
+    pub(crate) head: String,
+    pub(crate) items: Vec<Piece>,
+}
+
+#[cfg(test)]
+impl Pieces {
+    pub(crate) fn text(&self) -> String {
+        if self.items.is_empty() {
+            return String::new();
+        }
+        let mut out = self.head.clone();
+        for item in &self.items {
+            out.push_str(&item.text);
+        }
+        out
+    }
+}
+
+pub(crate) fn pieces(file: &DayFile) -> Pieces {
     let parsed = parse(&file.text);
     let parts = &parsed.parts;
-    if parts.is_empty() {
-        return String::new();
-    }
     let mut kept: Vec<bool> = parts
         .iter()
         .map(|part| matches!(part.kind, Kind::Person | Kind::Navigator(None)))
@@ -1320,21 +1360,31 @@ pub(crate) fn reduced(file: &DayFile) -> String {
     if let Some(report) = last_report {
         kept[report] = true;
     }
-    let mut out = format!("Day file: {}\n", file.path.display());
+    let mut head = format!("Day file: {}\n", file.path.display());
     if kept.iter().any(|keep| *keep) {
         for line in &parsed.header {
-            out.push_str(line);
-            out.push('\n');
+            head.push_str(line);
+            head.push('\n');
         }
     }
+    let mut items = Vec::new();
     let mut index = 0;
     while index < parts.len() {
         if kept[index] {
-            out.push('\n');
-            out.push_str(parts[index].raw);
-            if !parts[index].raw.ends_with('\n') {
-                out.push('\n');
+            let part = &parts[index];
+            let mut text = format!("\n{}", part.raw);
+            if !part.raw.ends_with('\n') {
+                text.push('\n');
             }
+            items.push(Piece {
+                text,
+                from: part.time.to_string(),
+                to: part.time.to_string(),
+                kept: Some(Kept {
+                    kind: part.kind,
+                    raw: part.raw.to_string(),
+                }),
+            });
             index += 1;
             continue;
         }
@@ -1356,13 +1406,21 @@ pub(crate) fn reduced(file: &DayFile) -> String {
         } else {
             format!(": {counts}")
         };
-        out.push_str(&format!(
-            "\n({}-{}{counts})\n",
-            run[0].time,
-            run[run.len() - 1].time
-        ));
+        let from = run[0].time.to_string();
+        let to = run[run.len() - 1].time.to_string();
+        items.push(Piece {
+            text: format!("\n({from}-{to}{counts})\n"),
+            from,
+            to,
+            kept: None,
+        });
     }
-    out
+    Pieces { head, items }
+}
+
+#[cfg(test)]
+pub(crate) fn reduced(file: &DayFile) -> String {
+    pieces(file).text()
 }
 
 #[cfg(test)]

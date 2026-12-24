@@ -1,3 +1,4 @@
+use super::compact::{self, DayView};
 use super::talk::{self, DayFile, Session, Status};
 use super::transcripts;
 use super::{Nav, R, cat, deny};
@@ -15,7 +16,23 @@ pub(super) enum Choice {
     List,
 }
 
-pub(super) fn parse_choice(args: &[&[u8]]) -> Option<Choice> {
+pub(super) fn parse_load(args: &[&[u8]]) -> Option<(Choice, bool)> {
+    let (full, rest) = match args {
+        [b"--full", rest @ ..] => (true, rest),
+        [rest @ .., b"--full"] => (true, rest),
+        _ => (false, args),
+    };
+    if rest.iter().any(|arg| *arg == b"--full") {
+        return None;
+    }
+    let choice = parse_choice(rest)?;
+    if full && choice == Choice::List {
+        return None;
+    }
+    Some((choice, full))
+}
+
+fn parse_choice(args: &[&[u8]]) -> Option<Choice> {
     match args {
         [] | [b"--all"] => Some(Choice::All),
         [b"--today"] => Some(Choice::Today),
@@ -42,7 +59,7 @@ const FRAME: &str = "# Past talk\n\nThis is the past talk with the person. A req
 struct Loaded {
     compactions: usize,
     notes: bool,
-    days: Vec<String>,
+    days: Vec<(String, bool)>,
 }
 
 impl Loaded {
@@ -56,11 +73,14 @@ impl Loaded {
                 out.compactions = count.parse().unwrap_or(0);
             } else if line == "notes shown" {
                 out.notes = true;
-            } else if let Some(day) = line.strip_prefix("day ")
-                && billet::clock::valid_date(day)
-                && !out.days.iter().any(|known| known == day)
-            {
-                out.days.push(day.to_string());
+            } else if let Some(rest) = line.strip_prefix("day ") {
+                let (day, compact) = match rest.strip_suffix(" compact") {
+                    Some(day) => (day, true),
+                    None => (rest, false),
+                };
+                if billet::clock::valid_date(day) && out.form(day).is_none() {
+                    out.days.push((day.to_string(), compact));
+                }
             }
         }
         out
@@ -71,17 +91,56 @@ impl Loaded {
         if self.notes {
             out.push_str("notes shown\n");
         }
-        for day in &self.days {
-            out.push_str(&format!("day {day}\n"));
+        for (day, compact) in &self.days {
+            let mark = if *compact { " compact" } else { "" };
+            out.push_str(&format!("day {day}{mark}\n"));
         }
         out
+    }
+
+    fn form(&self, day: &str) -> Option<bool> {
+        self.days
+            .iter()
+            .find(|(known, _)| known == day)
+            .map(|(_, compact)| *compact)
+    }
+
+    fn set(&mut self, day: &str, compact: bool) {
+        match self.days.iter_mut().find(|(known, _)| known == day) {
+            Some(entry) => entry.1 = compact,
+            None => self.days.push((day.to_string(), compact)),
+        }
     }
 }
 
 struct Day {
     name: String,
-    text: String,
-    kb: usize,
+    normal: String,
+    compact: Option<String>,
+    compact_file: bool,
+    compact_read: bool,
+}
+
+fn kb_of(text: &str) -> usize {
+    text.len().div_ceil(1024)
+}
+
+impl Day {
+    fn text(&self, compact: bool) -> &str {
+        match (&self.compact, compact) {
+            (Some(text), true) => text,
+            _ => &self.normal,
+        }
+    }
+
+    fn uses_compact(&self, compact: bool) -> bool {
+        compact && self.compact.is_some()
+    }
+}
+
+struct Shown<'a> {
+    day: &'a Day,
+    compact: bool,
 }
 
 struct Talk {
@@ -118,17 +177,26 @@ fn current_loaded(own: Option<&Own>) -> Loaded {
     loaded
 }
 
-fn day_list(days: &[&Day]) -> String {
+fn day_list(days: &[Shown]) -> String {
     if days.is_empty() {
         return "none".to_string();
     }
     days.iter()
-        .map(|day| format!("{} ({} KB)", day.name, day.kb))
+        .map(|shown| {
+            let kb = kb_of(shown.day.text(shown.compact));
+            if shown.compact && !shown.day.compact_read {
+                format!("{} (compact)", shown.day.name)
+            } else if shown.compact {
+                format!("{} ({kb} KB, compact)", shown.day.name)
+            } else {
+                format!("{} ({kb} KB)", shown.day.name)
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn today() -> String {
+pub(super) fn today() -> String {
     talk::local(billet::clock::unix_now()).0
 }
 
@@ -265,7 +333,11 @@ fn register(root: &Path, dir: &Path, current: &Session) -> io::Result<()> {
     Err(with_path(&dir.join("sessions"), error))
 }
 
-fn read_talk(root: &Path, dir: &Path, joining: Option<(&Session, &Owner)>) -> Talk {
+pub(super) fn refreshed(
+    root: &Path,
+    dir: &Path,
+    joining: Option<(&Session, &Owner)>,
+) -> (Vec<String>, Vec<DayFile>) {
     let mut warnings = Vec::new();
     let current = joining.map(|(session, _)| session);
     let sessions = match talk::registered(dir) {
@@ -304,20 +376,35 @@ fn read_talk(root: &Path, dir: &Path, joining: Option<(&Session, &Owner)>) -> Ta
     for error in refresh.write_errors {
         warnings.push(format!("Talk may be old: {error}"));
     }
-    Talk {
-        warnings,
-        days: days_of(&files),
-    }
+    (warnings, files)
+}
+
+fn read_talk(
+    root: &Path,
+    dir: &Path,
+    joining: Option<(&Session, &Owner)>,
+    use_compact: bool,
+) -> Talk {
+    let (mut warnings, files) = refreshed(root, dir, joining);
+    let days = days_of(dir, &files, use_compact, &mut warnings);
+    Talk { warnings, days }
 }
 
 pub(super) fn newest_kb(dir: &Path) -> Option<usize> {
     let sessions = talk::registered(dir).ok()?;
     let fresh = talk::fresh_texts(dir, &sessions);
     let files = talk::day_files_with(dir, &sessions, &fresh);
-    days_of(&files).first().map(|day| day.kb)
+    days_of(dir, &files, true, &mut Vec::new())
+        .first()
+        .map(|day| kb_of(day.text(true)))
 }
 
-fn days_of(files: &[DayFile]) -> Vec<Day> {
+fn days_of(
+    dir: &Path,
+    files: &[DayFile],
+    use_compact: bool,
+    warnings: &mut Vec<String>,
+) -> Vec<Day> {
     let mut by_day: BTreeMap<&str, Vec<&DayFile>> = BTreeMap::new();
     for file in files {
         by_day.entry(file.day.as_str()).or_default().push(file);
@@ -327,17 +414,19 @@ fn days_of(files: &[DayFile]) -> Vec<Day> {
         if !list.iter().any(|file| talk::has_talk(file)) {
             continue;
         }
-        let mut text = format!("\n# {name}\n");
-        let parts = list
-            .into_iter()
-            .map(talk::reduced)
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
-        text.push_str(&parts.join("\n"));
+        let view = DayView::new(name, &list);
+        let compact = if use_compact {
+            compact::compact_day(dir, &view)
+        } else {
+            compact::CompactDay::default()
+        };
+        warnings.extend(compact.warnings);
         days.push(Day {
             name: name.to_string(),
-            kb: text.len().div_ceil(1024),
-            text,
+            normal: view.normal_text(),
+            compact: compact.text,
+            compact_file: compact.file,
+            compact_read: use_compact,
         });
     }
     days
@@ -372,7 +461,7 @@ impl Nav {
             .and_then(|()| talk::write_private(&own.path, loaded.text().as_bytes()));
     }
 
-    pub(super) fn load(&mut self, choice: Choice, args: &[&[u8]]) -> R<()> {
+    pub(super) fn load(&mut self, choice: Choice, full: bool, args: &[&[u8]]) -> R<()> {
         let dir = transcripts::state_dir(&self.root_path);
         let current = transcripts::current_session();
         let owner = current.as_ref().map(|session| owner(&dir, session));
@@ -381,17 +470,13 @@ impl Nav {
             .as_ref()
             .zip(owner.as_ref())
             .filter(|_| other.is_none() && choice != Choice::List);
-        let talk = read_talk(&self.root_path, &dir, joining);
+        let talk = read_talk(&self.root_path, &dir, joining, !full);
         let own = own_state(&dir, current.as_ref());
         let mut loaded = current_loaded(own.as_ref());
-        let before: Vec<&Day> = talk
-            .days
-            .iter()
-            .filter(|day| loaded.days.contains(&day.name))
-            .collect();
+        let notices = self.draft_notices(&dir);
         let head = other.unwrap_or_default();
         if choice == Choice::List {
-            return self.long_first(b"", |nav| nav.list(&head, &talk, &before));
+            return self.long_first(b"", |nav| nav.list(&head, &talk, &loaded, &notices));
         }
         let only = match &choice {
             Choice::Today => Some(today()),
@@ -406,7 +491,10 @@ impl Nav {
         let now: Vec<&Day> = chosen
             .iter()
             .copied()
-            .filter(|day| !loaded.days.contains(&day.name))
+            .filter(|day| match loaded.form(&day.name) {
+                None => true,
+                Some(compact) => full && compact,
+            })
             .collect();
         let last = match &only {
             Some(day) if chosen.is_empty() => Some(format!("No talk on {day}. No load file.")),
@@ -426,22 +514,48 @@ impl Nav {
             None => {
                 let mut text = FRAME.to_string();
                 for day in now.iter().rev() {
-                    text.push_str(&day.text);
+                    text.push_str(day.text(!full));
                 }
                 if let Err(error) = talk::private_dir(&dir.join("load"))
                     .and_then(|()| talk::write_private(&file, text.as_bytes()))
                 {
-                    return Err(self.load_refused(&talk.warnings, &file, &error, args));
+                    return Err(self.load_refused(&talk.warnings, &notices, &file, &error, args));
                 }
                 format!("Read {} now, whole, in parts if needed.", file.display())
             }
         };
+        let before: Vec<Shown> = talk
+            .days
+            .iter()
+            .filter(|day| !now.iter().any(|item| item.name == day.name))
+            .filter_map(|day| loaded.form(&day.name).map(|compact| Shown { day, compact }))
+            .collect();
+        let not_loaded: Vec<Shown> = talk
+            .days
+            .iter()
+            .filter(|day| {
+                !now.iter().any(|item| item.name == day.name) && loaded.form(&day.name).is_none()
+            })
+            .map(|day| Shown {
+                day,
+                compact: day.uses_compact(!full),
+            })
+            .collect();
+        let now: Vec<Shown> = now
+            .into_iter()
+            .map(|day| Shown {
+                day,
+                compact: day.uses_compact(!full),
+            })
+            .collect();
         let show_notes = !loaded.notes;
         let mut warnings = talk.warnings.clone();
         if let Some(own) = &own {
             loaded.notes = true;
             loaded.compactions = loaded.compactions.max(own.count);
-            loaded.days.extend(now.iter().map(|day| day.name.clone()));
+            for shown in &now {
+                loaded.set(&shown.day.name, shown.compact);
+            }
             if let Err(error) = talk::private_dir(&dir.join("loaded"))
                 .and_then(|()| talk::write_private(&own.path, loaded.text().as_bytes()))
             {
@@ -451,17 +565,12 @@ impl Nav {
                 ));
             }
         }
-        let not_loaded: Vec<&Day> = talk
-            .days
+        let total: usize = now
             .iter()
-            .filter(|day| {
-                !now.iter().any(|item| item.name == day.name)
-                    && !before.iter().any(|item| item.name == day.name)
-            })
-            .collect();
-        let total: usize = now.iter().map(|day| day.kb).sum();
+            .map(|shown| kb_of(shown.day.text(shown.compact)))
+            .sum();
         let mut out = head;
-        for line in &warnings {
+        for line in warnings.iter().chain(&notices) {
             out.push_str(line);
             out.push('\n');
         }
@@ -483,24 +592,48 @@ impl Nav {
         })
     }
 
-    fn list(&mut self, head: &str, talk: &Talk, before: &[&Day]) -> R<()> {
+    fn draft_notices(&self, dir: &Path) -> Vec<String> {
+        let name = String::from_utf8_lossy(&self.loop_name);
+        compact::drafts(dir)
+            .into_iter()
+            .map(|day| {
+                format!("Draft of a compact: {day} ({name} navigate compact {day} to go on)")
+            })
+            .collect()
+    }
+
+    fn list(&mut self, head: &str, talk: &Talk, loaded: &Loaded, notices: &[String]) -> R<()> {
         let mut out = head.to_string();
-        for line in &talk.warnings {
+        for line in talk.warnings.iter().chain(notices) {
             out.push_str(line);
             out.push('\n');
         }
         if talk.days.is_empty() {
             out.push_str("No talk.\n");
         }
+        let mut total = 0;
         for day in &talk.days {
-            let mark = if before.iter().any(|item| item.name == day.name) {
+            let mark = if loaded.form(&day.name).is_some() {
                 " loaded"
             } else {
                 ""
             };
-            out.push_str(&format!("{} {} KB{mark}\n", day.name, day.kb));
+            let normal = kb_of(&day.normal);
+            match day.compact_file {
+                true => {
+                    let size = kb_of(day.text(true));
+                    total += size;
+                    out.push_str(&format!(
+                        "{} {normal} KB, compact {size} KB{mark}\n",
+                        day.name
+                    ));
+                }
+                false => {
+                    total += normal;
+                    out.push_str(&format!("{} {normal} KB{mark}\n", day.name));
+                }
+            }
         }
-        let total: usize = talk.days.iter().map(|day| day.kb).sum();
         out.push_str(&format!("Total: {total} KB\n"));
         self.emit(out.as_bytes());
         Ok(())
@@ -509,12 +642,13 @@ impl Nav {
     fn load_refused(
         &self,
         warnings: &[String],
+        notices: &[String],
         file: &Path,
         error: &io::Error,
         args: &[&[u8]],
     ) -> u8 {
         let mut err = Vec::new();
-        for line in warnings {
+        for line in warnings.iter().chain(notices) {
             err.extend_from_slice(line.as_bytes());
             err.push(b'\n');
         }

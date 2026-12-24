@@ -2,6 +2,7 @@ mod batch;
 mod brainstorm;
 pub(crate) mod channel;
 mod commit;
+mod compact;
 mod edits;
 pub(crate) mod hook;
 mod load;
@@ -3359,9 +3360,15 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"move" if matches!(rest, [from, _] if *from != b"thread" && *from != b"decision") => {
             nav.move_topic(rest[0], rest[1])
         }
-        b"load" => match load::parse_choice(rest) {
-            Some(choice) => nav.load(choice, rest),
+        b"load" => match load::parse_load(rest) {
+            Some((choice, full)) => nav.load(choice, full, rest),
             None => Err(deny(&[crate::help::usage_for(&[b"navigate", b"load"])
+                .unwrap_or_default()
+                .as_bytes()])),
+        },
+        b"compact" => match compact::parse_command(rest) {
+            Some((day, action)) => nav.long_first(b"", |nav| nav.compact(day, action)),
+            None => Err(deny(&[crate::help::usage_for(&[b"navigate", b"compact"])
                 .unwrap_or_default()
                 .as_bytes()])),
         },

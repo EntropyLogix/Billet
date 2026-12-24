@@ -71,6 +71,13 @@ the person for none.
   file. Read that file now, whole, in parts if needed. Options, one at a
   time: `--today`, `--days N`, `--day YYYY-MM-DD`, `--all` (same as no
   option); `--list` gives each day with its size and loads nothing.
+- A day with a compact file (a short form made with the person) is read
+  through it; `load --full` reads the day files. When the person wants a
+  short form of the talk of a day, also in words, run
+  `{{LOOP}} navigate compact [YYYY-MM-DD]` and do what it prints.
+- A line `Draft of a compact: DAY (...)` in the `load` output means that a
+  compact talk is not done. Tell the person; go on with the command in it
+  only when they want.
 - The person decides how many days to load. You may say that it is much;
   never load less by your own choice. A second `load` gives only the days
   that are not loaded yet.

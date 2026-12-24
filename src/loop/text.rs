@@ -138,11 +138,14 @@ Internal forms, for agents, not for people:
     blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
     blt-loop navigate rename chapter CHAPTER NEW
     blt-loop navigate rename topic [CHAPTER.]TOPIC NEW
-    blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all]
+    blt-loop navigate load [--full] [--today | --days N | --day YYYY-MM-DD | --all]
                                   navigator: the notes and the talk of the
                                   chosen days in one file to read; no
-                                  option: all days
+                                  option: all days; --full: no compact file
     blt-loop navigate load --list
+    blt-loop navigate compact [YYYY-MM-DD] [--draft | --write | --drop]
+                                  navigator: make a short form of the talk
+                                  of one day with the person
     blt-loop hook compact
                                   Claude Code SessionStart hook after a
                                   compaction; prints only in a navigator
@@ -176,6 +179,7 @@ static ROLE_AND_TEMPLATE_TEXTS: &[&str] = embed![
     "../../loop/roles/closer-main.md",
     "../../loop/roles/closer.md",
     "../../loop/roles/common.md",
+    "../../loop/roles/compact.md",
     "../../loop/roles/config.md",
     "../../loop/roles/contract-audit.md",
     "../../loop/roles/designer.md",

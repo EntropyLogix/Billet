@@ -32925,8 +32925,9 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
             "navigate rename chapter CHAPTER NEW",
             "navigate rename topic [CHAPTER.]TOPIC NEW",
-            "navigate load [--today | --days N | --day YYYY-MM-DD | --all]",
+            "navigate load [--full] [--today | --days N | --day YYYY-MM-DD | --all]",
             "navigate load --list",
+            "navigate compact [YYYY-MM-DD] [--draft | --write | --drop]",
             "hook compact",
         ]
     );
@@ -57861,7 +57862,7 @@ fn loop_navigator_role_text_and_docs() {
         "`Not committed: REASON`",
         "`Commit notes: on`",
         "`Commit notes: off`",
-        "`blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all]`",
+        "`blt-loop navigate load [--full] [--today | --days N | --day YYYY-MM-DD | --all]`",
         "`blt-loop navigate load --list`",
         "A second `load` gives only the days that are missing.",
         "Before the first cruise in a project, when the notes have no work contract",
@@ -59291,7 +59292,7 @@ fn loop_navigator_load_with_no_talk_and_bad_options() {
         talk_ok(&n, &["load", "--list"], None),
         "No talk.\nTotal: 0 KB\n"
     );
-    let usage = "blt-loop: usage: blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all | --list]\n";
+    let usage = "blt-loop: usage: blt-loop navigate load [--full] [--today | --days N | --day YYYY-MM-DD | --all] | blt-loop navigate load --list\n";
     for args in [
         &["load", "3"][..],
         &["load", "--days"],
@@ -59305,6 +59306,12 @@ fn loop_navigator_load_with_no_talk_and_bad_options() {
         &["load", "--talk"],
         &["load", "--talk", "all"],
         &["load", "extra"],
+        &["load", "--full", "--list"],
+        &["load", "--list", "--full"],
+        &["load", "--full", "--full"],
+        &["load", "--full", "--today", "--full"],
+        &["load", "--days", "--full", "2"],
+        &["load", "--full", "--today", "--all"],
     ] {
         let (code, out, err) = talk_run(&n, args, None, &[]);
         assert_eq!(code, Some(2), "{args:?}: {out}");
@@ -90182,4 +90189,1509 @@ fn loop_write_dirs_show_in_config_with_an_invalid_global_file() {
     let out = s.ok(&["config", "--show"], &[]);
     assert!(out.contains("\nWrite dirs: none (not set)\n"), "{out}");
     assert!(out.contains("write: not a JSON object"), "{out}");
+}
+
+#[cfg(unix)]
+fn compact_run(
+    n: &Navigator,
+    args: &[&str],
+    sid: &str,
+    stdin: Option<&str>,
+    extra: &[(&str, &str)],
+) -> (Option<i32>, String, String) {
+    let mut full = vec!["compact"];
+    full.extend_from_slice(args);
+    let mut command = n.command(&n.main, &full);
+    command
+        .env("TZ", "UTC")
+        .env("CLAUDE_CONFIG_DIR", n.home.join("claude"))
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_SESSION_ID", sid);
+    for (key, value) in extra {
+        command.env(key, value);
+    }
+    let Some(input) = stdin else {
+        return n.output(command);
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    send_input(&mut child, input.as_bytes());
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+#[cfg(unix)]
+fn compact_ok(n: &Navigator, args: &[&str], sid: &str, stdin: Option<&str>) -> String {
+    let (code, out, err) = compact_run(n, args, sid, stdin, &[]);
+    assert_eq!(code, Some(0), "{args:?}: {err}");
+    assert!(err.is_empty(), "{args:?}: {err}");
+    out
+}
+
+#[cfg(unix)]
+fn index_ids(index: &Path) -> Vec<String> {
+    fs::read_to_string(index)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split(' ').next())
+        .filter(|word| word.len() >= 8 && word[..8].bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(unix)]
+fn table_rows(out: &str) -> Vec<Vec<String>> {
+    out.lines()
+        .filter(|line| {
+            line.starts_with("| ") && !line.starts_with("| No.") && !line.starts_with("| ---")
+        })
+        .map(|line| {
+            line.trim_matches('|')
+                .split(" | ")
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn row_is(row: &[String], start: &[&str], proposal: &str, choice: &str) {
+    assert_eq!(row.len(), 7, "{row:?}");
+    assert_eq!(&row[..3], start, "{row:?}");
+    assert_eq!(
+        (row[4].as_str(), row[5].as_str()),
+        (proposal, choice),
+        "{row:?}"
+    );
+    for size in [&row[3], &row[6]] {
+        let number = size
+            .strip_suffix(" KB")
+            .unwrap_or_else(|| panic!("{row:?}"));
+        let (whole, part) = number.split_once('.').unwrap_or_else(|| panic!("{row:?}"));
+        assert!(
+            !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit()) && part.len() == 1,
+            "{row:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+const COMPACT_LONG: &str = "a long answer of the navigator about the code, with many words that the notes keep too, to make this part large; ";
+
+#[cfg(unix)]
+fn compact_talk(n: &Navigator) -> PathBuf {
+    compact_talk_asking(n, "next question about zażółć gęślą jaźń")
+}
+
+#[cfg(unix)]
+fn compact_talk_asking(n: &Navigator, question: &str) -> PathBuf {
+    let long = COMPACT_LONG.repeat(20);
+    talk_transcript(
+        n,
+        "s1",
+        &[
+            (
+                "u1",
+                "2026-12-15T10:00:00Z",
+                "user",
+                "private words of the day",
+            ),
+            (
+                "a1",
+                "2026-12-15T10:01:00Z",
+                "assistant",
+                "reply about the code",
+            ),
+            ("u2", "2026-12-15T10:05:00Z", "user", question),
+            ("a2", "2026-12-15T10:06:00Z", "assistant", &long),
+            ("u3", "2026-12-15T10:10:00Z", "user", "later private words"),
+        ],
+    )
+}
+
+#[cfg(unix)]
+fn compact_draft(ids: &[String]) -> String {
+    let (p1, p2, p3, p4, p5) = (&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]);
+    format!(
+        "# Private\nRange: {p1} {p1}\nProposal: whole\n\n# Code\nRange: {p2} {p4}\nProposal: mixed\nChoice: mixed\nText:\nWe talked about the code.\nQuote: {p3}\nFrom: zażółć\n\\Quote: no quote\n\n# Later\nRange: {p5} {p5}\nProposal: short\nText:\nSome later words.\n"
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_keeps_a_checked_draft_and_writes_the_compact_file() {
+    let (n, _git) = Navigator::new("navcompact");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let index = work.join("2026-12-15.index.md");
+    let view = work.join("2026-12-15.view.md");
+    let draft_file = work.join("2026-12-15.md");
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    let day_file = state.join("talks/2026-12-15-claude-s1.md");
+    let day_bytes = fs::read(&day_file).unwrap();
+    let read = format!(
+        "Read {} now, whole.\nWhen this talk is not in your context (another session, an older day, after a compaction), read {} too, whole, in parts if needed.\n",
+        index.display(),
+        view.display()
+    );
+    let head = |draft: &str, compact: &str| {
+        format!(
+            "Role:  compact\nRoot:  {}\nDay:   2026-12-15\nDraft: {draft}\nCompact file: {compact}\n",
+            n.main.display()
+        )
+    };
+    assert!(
+        out.starts_with(&format!(
+            "{}{read}\n--- instructions ---\n\n# Role: compact\n",
+            head("none", "none")
+        )),
+        "{out}"
+    );
+    assert!(out.ends_with(&format!("\n{read}")), "{out}");
+    assert!(!out.contains("--- table ---"), "{out}");
+    assert!(
+        out.contains("`blt-loop navigate compact DAY --draft`"),
+        "{out}"
+    );
+    let ids = index_ids(&index);
+    assert_eq!(ids.len(), 5, "{ids:?}");
+    let view_text = fs::read_to_string(&view).unwrap();
+    let index_text = fs::read_to_string(&index).unwrap();
+    let mut at = 0;
+    for (id, time) in ids
+        .iter()
+        .zip(["10:00", "10:01", "10:05", "10:06", "10:10"])
+    {
+        assert_eq!(
+            view_text.matches(&format!(" [{id}]\n")).count(),
+            1,
+            "{view_text}"
+        );
+        let found = view_text[at..]
+            .find(&format!("## {time} "))
+            .unwrap_or_else(|| panic!("{view_text}"));
+        at += found;
+        assert!(
+            view_text[at..].starts_with(&format!("## {time} ")),
+            "{view_text}"
+        );
+        assert!(
+            view_text[at..]
+                .split('\n')
+                .next()
+                .unwrap()
+                .ends_with(&format!(" [{id}]")),
+            "{view_text}"
+        );
+        assert_eq!(index_text.matches(id.as_str()).count(), 1, "{index_text}");
+        assert!(
+            index_text.contains(&format!("{id} {time} ")),
+            "{index_text}"
+        );
+    }
+    assert!(index_text.len() * 4 < view_text.len(), "{index_text}");
+    assert_eq!(mode_of(&work), 0o700);
+    assert_eq!(mode_of(&index), 0o600);
+    assert_eq!(mode_of(&view), 0o600);
+
+    let (p2, p3, p4) = (&ids[1], &ids[2], &ids[3]);
+    let next = "Next: fix the draft, then run blt-loop navigate compact 2026-12-15 --draft again\n";
+    let bad = compact_draft(&ids).replace("From: zażółć", "From: zażółd");
+    let (code, out, err) = compact_run(&n, &["2026-12-15", "--draft"], "s1", Some(&bad), &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!("blt-loop: draft refused\nsection 2 \"Code\": From not found in {p3}\n{next}")
+    );
+    assert!(!draft_file.exists());
+
+    let good = compact_draft(&ids);
+    let out = compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&good));
+    assert!(
+        out.starts_with(&format!(
+            "{}\n--- table ---\n\n| No. | Time | Topic | Before | Proposal | Choice | After |\n| --- | --- | --- | --- | --- | --- | --- |\n",
+            head(&draft_file.display().to_string(), "none")
+        )),
+        "{out}"
+    );
+    let rows = table_rows(&out);
+    assert_eq!(rows.len(), 3, "{out}");
+    row_is(&rows[0], &["1", "10:00-10:00", "Private"], "whole", "-");
+    row_is(&rows[1], &["2", "10:01-10:06", "Code"], "mixed", "mixed");
+    row_is(&rows[2], &["3", "10:10-10:10", "Later"], "short", "-");
+    let kb = |cell: &str| -> f64 { cell.strip_suffix(" KB").unwrap().parse().unwrap() };
+    let last = out.lines().last().unwrap();
+    let (before, after) = last
+        .strip_prefix("Before: ")
+        .and_then(|rest| rest.split_once(", after: "))
+        .unwrap_or_else(|| panic!("{out}"));
+    let (before, after) = (kb(before), kb(after));
+    assert!(out.ends_with(&format!("|\n{last}\n")), "{out}");
+    assert!(before >= 2.5 && after < 1.0, "{out}");
+    assert_eq!(rows[0][3], rows[0][6], "{out}");
+    assert!(kb(&rows[1][6]) < kb(&rows[1][3]), "{out}");
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), good);
+    assert_eq!(mode_of(&draft_file), 0o600);
+
+    let overlap = format!("{good}\n# Again\nRange: {p2} {p2}\nProposal: whole\n");
+    let (code, _, err) = compact_run(&n, &["2026-12-15", "--draft"], "s1", Some(&overlap), &[]);
+    assert_eq!(code, Some(2));
+    assert_eq!(
+        err,
+        format!("blt-loop: draft refused\nsection 4 \"Again\": overlaps section 2\n{next}")
+    );
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), good);
+
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(
+        out.starts_with(&head(&draft_file.display().to_string(), "none")),
+        "{out}"
+    );
+    assert!(out.contains("\n--- table ---\n\n| No. |"), "{out}");
+    assert_eq!(table_rows(&out).len(), 3, "{out}");
+    assert!(out.ends_with(&format!("\n{read}")), "{out}");
+    let marked = fs::read_to_string(&view).unwrap();
+    assert!(
+        marked.contains(&format!(
+            ">>> Section 2 \"Code\": {p2} to {p4}, proposal mixed, choice mixed\n"
+        )),
+        "{marked}"
+    );
+    assert!(marked.contains("<<< End of section 2\n"), "{marked}");
+
+    let notice = "Draft of a compact: 2026-12-15 (blt-loop navigate compact 2026-12-15 to go on)\n";
+    let list = talk_ok(&n, &["load", "--list"], Some("s1"));
+    assert_eq!(list, format!("{notice}2026-12-15 3 KB\nTotal: 3 KB\n"));
+    let none = talk_ok(&n, &["load", "--day", "2026-12-14"], Some("s1"));
+    assert!(talk_part(&none).starts_with(notice), "{none}");
+
+    let out = compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    let rows = table_rows(&out);
+    assert_eq!(rows.len(), 3, "{out}");
+    row_is(&rows[0], &["1", "10:00-10:00", "Private"], "whole", "whole");
+    row_is(&rows[1], &["2", "10:01-10:06", "Code"], "mixed", "mixed");
+    row_is(&rows[2], &["3", "10:10-10:10", "Later"], "short", "whole");
+    assert!(
+        out.ends_with(&format!("Compact file: {}\n", compact_file.display())),
+        "{out}"
+    );
+    assert!(!draft_file.exists());
+    assert_eq!(mode_of(&compact_file), 0o600);
+    let written = fs::read_to_string(&compact_file).unwrap();
+    assert!(!written.contains(&*n.home.to_string_lossy()), "{written}");
+    assert!(!written.contains("Transcript"), "{written}");
+    assert!(
+        written.contains("## Section 3\nTopic: Later\nDay file: 2026-12-15-claude-s1.md\n"),
+        "{written}"
+    );
+    assert!(
+        written.ends_with("Proposal: short\nChoice: whole\n"),
+        "{written}"
+    );
+    assert!(
+        written.contains(&format!(
+            "Text, lines: 4\nWe talked about the code.\nQuote: {p3}\nFrom: zażółć\n\\Quote: no quote\nQuote 1: 10:05 person {p3}, bytes: 26\nzażółć gęślą jaźń\n"
+        )),
+        "{written}"
+    );
+    assert_eq!(
+        compact_ok(&n, &["2026-12-15", "--drop"], "s1", None),
+        "No draft of a compact for 2026-12-15.\n"
+    );
+
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(
+        out.starts_with(&head(
+            &draft_file.display().to_string(),
+            &compact_file.display().to_string()
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("\nLeft out: "), "{out}");
+    let (p1, p5) = (&ids[0], &ids[4]);
+    assert_eq!(
+        fs::read_to_string(&draft_file).unwrap(),
+        format!(
+            "# Private\nRange: {p1} {p1}\nProposal: whole\nChoice: whole\n\n# Code\nRange: {p2} {p4}\nProposal: mixed\nChoice: mixed\nText:\nWe talked about the code.\nQuote: {p3}\nFrom: zażółć\n\\Quote: no quote\n\n# Later\nRange: {p5} {p5}\nProposal: whole\nChoice: whole\n\n"
+        )
+    );
+    assert_eq!(
+        compact_ok(&n, &["2026-12-15", "--drop"], "s1", None),
+        format!("Draft removed: {}\n", draft_file.display())
+    );
+    assert!(!draft_file.exists());
+    assert!(compact_file.exists());
+    assert_eq!(fs::read(&day_file).unwrap(), day_bytes);
+
+    let (code, out, err) = compact_run(
+        &n,
+        &[],
+        "s1",
+        None,
+        &[("BLT_LOOP_TEST_NOW", "2026-12-15T23:00:00Z")],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("\nDay:   2026-12-15\n"), "{out}");
+    let (code, out, err) = compact_run(&n, &["2026-12-14"], "s1", None, &[]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert_eq!(
+        err,
+        "blt-loop: no talk on 2026-12-14\nNext: run blt-loop navigate load --list to see the days with talk\n"
+    );
+    let usage =
+        "blt-loop: usage: blt-loop navigate compact [YYYY-MM-DD] [--draft | --write | --drop]\n";
+    for args in [
+        &["2026-02-30"][..],
+        &["today"],
+        &["--draft", "--write"],
+        &["2026-12-15", "--draft", "--write"],
+        &["--write", "2026-12-15"],
+        &["2026-12-15", "2026-12-15"],
+        &["2026-12-15", "extra"],
+        &["--full"],
+    ] {
+        let (code, out, err) = compact_run(&n, args, "s1", None, &[]);
+        assert_eq!(code, Some(2), "{args:?}: {out}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(err.starts_with(usage), "{args:?}: {err}");
+    }
+    let form = usage
+        .strip_prefix("blt-loop: usage: blt-loop navigate ")
+        .unwrap()
+        .trim_end();
+    let (code, out, err) = n.run_in(&n.main, &["remove", "nothing"]);
+    assert_eq!((code, out.as_str()), (Some(2), ""), "{err}");
+    assert!(err.contains("| load --list | "), "{err}");
+    assert!(err.contains(&format!("| {form} | ")), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_refusal_names_a_draft_of_a_compact() {
+    let (n, _git) = Navigator::new("navloaddraft");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    compact_ok(
+        &n,
+        &["2026-12-15", "--draft"],
+        "s1",
+        Some(&compact_draft(&ids)),
+    );
+    let file = state.join("load/claude-s1.md");
+    fs::create_dir_all(&file).unwrap();
+    fs::write(file.join("x"), "x").unwrap();
+    let (code, out, err) = talk_run(&n, &["load", "--day", "2026-12-15"], Some("s1"), &[]);
+    assert_eq!((code, out.as_str()), (Some(2), ""), "{err}");
+    let notice = "Draft of a compact: 2026-12-15 (blt-loop navigate compact 2026-12-15 to go on)\n";
+    let refusal = err.strip_prefix(notice).unwrap_or_else(|| panic!("{err}"));
+    assert!(
+        refusal.starts_with(&format!("blt-loop: cannot write {}: ", file.display())),
+        "{err}"
+    );
+    assert!(
+        refusal.ends_with(
+            "\nNext: fix the problem, then run blt-loop navigate load --day 2026-12-15\n"
+        ),
+        "{err}"
+    );
+    assert_eq!(refusal.lines().count(), 2, "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_file_still_matches_in_another_time_zone() {
+    let (n, _git) = Navigator::new("navcompactzone");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let index = state.join("compact/2026-12-15.index.md");
+    let ids = index_ids(&index);
+    let draft =
+        compact_draft(&ids).replace("Proposal: short\n", "Proposal: short\nChoice: short\n");
+    write_compact(&n, &draft);
+    let day_file = state.join("talks/2026-12-15-claude-s1.md");
+    assert!(
+        fs::read_to_string(&day_file)
+            .unwrap()
+            .contains("\n## 10:00 person\n"),
+    );
+    let zone = [("TZ", "XXX-1")];
+    let (code, out, err) = talk_run(&n, &["load"], Some("s1"), &zone);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(err, "");
+    let day = fs::read_to_string(&day_file).unwrap();
+    assert!(
+        day.contains("\n## 11:00 person\nprivate words of the day\n"),
+        "{day}"
+    );
+    assert!(!day.contains("\n## 10:00 person\n"), "{day}");
+    assert!(
+        talk_part(&out).starts_with("Loaded now: 2026-12-15 (1 KB, compact)\n"),
+        "{out}"
+    );
+    let loaded = fs::read_to_string(state.join("load/claude-s1.md")).unwrap();
+    assert!(loaded.contains("We talked about the code.\n"), "{loaded}");
+    assert!(loaded.contains("Some later words.\n"), "{loaded}");
+    assert!(!loaded.contains("reply about the code"), "{loaded}");
+    assert!(!loaded.contains(COMPACT_LONG), "{loaded}");
+    let (code, _, err) = compact_run(&n, &["2026-12-15"], "s1", None, &zone);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(
+        fs::read_to_string(&index)
+            .unwrap()
+            .contains(&format!("{} 11:00 person ", ids[0])),
+    );
+    assert_eq!(index_ids(&index), ids);
+}
+
+#[cfg(unix)]
+fn write_compact(n: &Navigator, draft: &str) {
+    compact_ok(n, &["2026-12-15", "--draft"], "s1", Some(draft));
+    compact_ok(n, &["2026-12-15", "--write"], "s1", None);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_reads_a_day_through_its_compact_file() {
+    let (n, _git) = Navigator::new("navcompactload");
+    n.ok(&["make"]);
+    let transcript = compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    let draft =
+        compact_draft(&ids).replace("Proposal: short\n", "Proposal: short\nChoice: short\n");
+    write_compact(&n, &draft);
+    let long = COMPACT_LONG.repeat(20);
+    let head = day_head(&state, "2026-12-15", "s1", &transcript);
+    let compact_text = format!(
+        "{head}\n## 10:00 person\nprivate words of the day\n\n(Short form of the talk \"Code\", 10:01-10:06, original in 2026-12-15-claude-s1.md)\nWe talked about the code.\n## 10:05 person, quote, lines: 1\nzażółć gęślą jaźń\nQuote: no quote\n\n(Short form of the talk \"Later\", 10:10-10:10, original in 2026-12-15-claude-s1.md)\nSome later words.\n"
+    );
+    let full_text = format!(
+        "{head}\n## 10:00 person\nprivate words of the day\n\n## 10:01 navigator\nreply about the code\n\n## 10:05 person\nnext question about zażółć gęślą jaźń\n\n## 10:06 navigator\n{long}\n\n## 10:10 person\nlater private words\n"
+    );
+    let file = state.join("load/claude-s1.md");
+    let loaded = state.join("loaded/claude-s1");
+    let out = talk_ok(&n, &["load"], Some("s1"));
+    assert_eq!(
+        talk_part(&out),
+        format!(
+            "Loaded now: 2026-12-15 (1 KB, compact)\nLoaded before: none\nNot loaded: none\nTotal: 1 KB\n{}",
+            read_line(&file)
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{LOAD_FRAME}{compact_text}")
+    );
+    assert_eq!(
+        fs::read_to_string(&loaded).unwrap(),
+        "compactions 0\nnotes shown\nday 2026-12-15 compact\n"
+    );
+    assert_eq!(
+        talk_ok(&n, &["load"], Some("s1")),
+        "Loaded now: none\nLoaded before: 2026-12-15 (1 KB, compact)\nNot loaded: none\nTotal: 0 KB\nAll chosen days are loaded already. No load file.\n"
+    );
+    assert_eq!(
+        talk_ok(&n, &["load", "--list"], Some("s1")),
+        "2026-12-15 3 KB, compact 1 KB loaded\nTotal: 1 KB\n"
+    );
+    let out = talk_ok(&n, &["load", "--full"], Some("s1"));
+    assert_eq!(
+        out,
+        format!(
+            "Loaded now: 2026-12-15 (3 KB)\nLoaded before: none\nNot loaded: none\nTotal: 3 KB\n{}",
+            read_line(&file)
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{LOAD_FRAME}{full_text}")
+    );
+    assert_eq!(
+        fs::read_to_string(&loaded).unwrap(),
+        "compactions 0\nnotes shown\nday 2026-12-15\n"
+    );
+    for args in [&["load"][..], &["load", "--full"]] {
+        assert_eq!(
+            talk_ok(&n, args, Some("s1")),
+            "Loaded now: none\nLoaded before: 2026-12-15 (3 KB)\nNot loaded: none\nTotal: 0 KB\nAll chosen days are loaded already. No load file.\n",
+            "{args:?}"
+        );
+    }
+
+    for (sid, args) in [
+        ("s2", &["load", "--full", "--day", "2026-12-15"][..]),
+        ("s3", &["load", "--day", "2026-12-15", "--full"]),
+        ("s4", &["load", "--full"]),
+        ("s5", &["load", "--full", "--today"]),
+        ("s6", &["load", "--days", "1", "--full"]),
+    ] {
+        talk_transcript(
+            &n,
+            sid,
+            &[(
+                "o1",
+                "2026-12-15T11:00:00Z",
+                "assistant",
+                "other session words",
+            )],
+        );
+        let (code, out, err) = talk_run(
+            &n,
+            args,
+            Some(sid),
+            &[("BLT_LOOP_TEST_NOW", "2026-12-15T23:00:00Z")],
+        );
+        assert_eq!(code, Some(0), "{args:?}: {err}");
+        assert!(
+            talk_part(&out).starts_with("Loaded now: 2026-12-15 ("),
+            "{args:?}: {out}"
+        );
+        assert!(!talk_part(&out).contains(", compact)"), "{args:?}: {out}");
+        let text = fs::read_to_string(state.join(format!("load/claude-{sid}.md"))).unwrap();
+        assert!(text.contains(&full_text), "{args:?}: {text}");
+        assert!(text.contains("other session words"), "{args:?}: {text}");
+        assert!(!text.contains("Short form"), "{args:?}: {text}");
+    }
+
+    fs::write(&loaded, "compactions 0\nnotes shown\nday 2026-12-15\n").unwrap();
+    for args in [&["load"][..], &["load", "--full"]] {
+        assert!(
+            talk_ok(&n, args, Some("s1"))
+                .ends_with("All chosen days are loaded already. No load file.\n"),
+            "{args:?}"
+        );
+    }
+
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    let good = fs::read_to_string(&compact_file).unwrap();
+    let changed = good.replacen("zażółć gęślą jaźń\n", "zażółć gęślą kaźń\n", 1);
+    assert_ne!(changed, good);
+    fs::write(&compact_file, &changed).unwrap();
+    talk_transcript(
+        &n,
+        "s7",
+        &[("o2", "2026-12-14T11:00:00Z", "user", "an older day")],
+    );
+    let out = talk_ok(&n, &["load", "--day", "2026-12-15"], Some("s7"));
+    assert!(
+        talk_part(&out).starts_with(&format!(
+            "Compact file of 2026-12-15: section 2 \"Code\" not used, read in the normal way: quote of {} changed\nLoaded now: 2026-12-15 (",
+            ids[2]
+        )),
+        "{out}"
+    );
+    let text = fs::read_to_string(state.join("load/claude-s7.md")).unwrap();
+    assert!(
+        text.contains(&format!("\n## 10:01 navigator\nreply about the code\n\n## 10:05 person\nnext question about zażółć gęślą jaźń\n\n## 10:06 navigator\n{long}\n")),
+        "{text}"
+    );
+    assert!(!text.contains("We talked about the code."), "{text}");
+    assert!(text.contains("(Short form of the talk \"Later\""), "{text}");
+
+    fs::write(&compact_file, "nonsense\n").unwrap();
+    talk_transcript(
+        &n,
+        "s8",
+        &[("o3", "2026-12-14T12:00:00Z", "user", "one more")],
+    );
+    let out = talk_ok(&n, &["load", "--day", "2026-12-15"], Some("s8"));
+    assert!(
+        talk_part(&out).starts_with(&format!(
+            "Compact file of 2026-12-15 not used: cannot read {}: no title line\nLoaded now: 2026-12-15 (4 KB)\n",
+            compact_file.display()
+        )),
+        "{out}"
+    );
+    let text = fs::read_to_string(state.join("load/claude-s8.md")).unwrap();
+    assert!(text.contains(&full_text), "{text}");
+    assert!(!text.contains("Short form"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_full_reads_no_compact_file() {
+    let (n, _git) = Navigator::new("navcompactfull");
+    n.ok(&["make"]);
+    let transcript = compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    write_compact(&n, &compact_draft(&ids));
+    let older = |sid: &str| {
+        talk_transcript(
+            &n,
+            sid,
+            &[("o1", "2026-12-14T11:00:00Z", "user", "an older day")],
+        )
+    };
+    older("sb");
+    let out = talk_ok(&n, &["load", "--day", "2026-12-15"], Some("sb"));
+    assert!(
+        talk_part(&out).starts_with("Loaded now: 2026-12-15 (1 KB, compact)\n"),
+        "{out}"
+    );
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    let good = fs::read_to_string(&compact_file).unwrap();
+    let broken = good.replacen("Choice: mixed\n", "Choice: big\n", 1);
+    assert_ne!(broken, good);
+    fs::write(&compact_file, &broken).unwrap();
+    let out = talk_ok(&n, &["load", "--list"], Some("s1"));
+    assert!(
+        out.starts_with("Compact file of 2026-12-15 not used: "),
+        "{out}"
+    );
+
+    let long = COMPACT_LONG.repeat(20);
+    let full_text = format!(
+        "{}\n## 10:00 person\nprivate words of the day\n\n## 10:01 navigator\nreply about the code\n\n## 10:05 person\nnext question about zażółć gęślą jaźń\n\n## 10:06 navigator\n{long}\n\n## 10:10 person\nlater private words\n",
+        day_head(&state, "2026-12-15", "s1", &transcript)
+    );
+    for (sid, args) in [
+        ("f1", &["load", "--full"][..]),
+        ("f2", &["load", "--full", "--all"]),
+        ("f3", &["load", "--all", "--full"]),
+        ("f4", &["load", "--full", "--today"]),
+        ("f5", &["load", "--today", "--full"]),
+        ("f6", &["load", "--full", "--days", "2"]),
+        ("f7", &["load", "--days", "2", "--full"]),
+        ("f8", &["load", "--full", "--day", "2026-12-15"]),
+        ("f9", &["load", "--day", "2026-12-15", "--full"]),
+    ] {
+        older(sid);
+        let (code, out, err) = talk_run(
+            &n,
+            args,
+            Some(sid),
+            &[("BLT_LOOP_TEST_NOW", "2026-12-15T23:00:00Z")],
+        );
+        assert_eq!(code, Some(0), "{args:?}: {err}");
+        assert!(!out.contains("Compact file of"), "{args:?}: {out}");
+        assert!(
+            talk_part(&out).starts_with("Loaded now: 2026-12-15 (3 KB)"),
+            "{args:?}: {out}"
+        );
+        let text = fs::read_to_string(state.join(format!("load/claude-{sid}.md"))).unwrap();
+        assert!(text.contains(&full_text), "{args:?}: {text}");
+        assert!(!text.contains("Short form"), "{args:?}: {text}");
+    }
+
+    let out = talk_ok(&n, &["load", "--full", "--day", "2026-12-14"], Some("sb"));
+    assert!(!out.contains("Compact file of"), "{out}");
+    assert!(
+        out.starts_with(
+            "Loaded now: 2026-12-14 (1 KB)\nLoaded before: 2026-12-15 (compact)\nNot loaded: none\nTotal: 1 KB\n"
+        ),
+        "{out}"
+    );
+    let out = talk_ok(&n, &["load", "--day", "2026-12-14"], Some("sb"));
+    assert!(
+        out.starts_with("Compact file of 2026-12-15 not used: "),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "\nLoaded now: none\nLoaded before: 2026-12-15 (3 KB, compact), 2026-12-14 (1 KB)\nNot loaded: none\nTotal: 0 KB\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(state.join("loaded/claude-sb")).unwrap(),
+        "compactions 0\nnotes shown\nday 2026-12-15 compact\nday 2026-12-14\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_write_keeps_the_old_state_when_the_draft_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let (n, _git) = Navigator::new("navcompactstay");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let ids = index_ids(&work.join("2026-12-15.index.md"));
+    let draft_file = work.join("2026-12-15.md");
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    let first = compact_draft(&ids);
+    let second = first.replace("Proposal: short\n", "Proposal: short\nChoice: short\n");
+    let fails = |draft: &str, old: Option<&[u8]>| {
+        compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(draft));
+        fs::set_permissions(&work, fs::Permissions::from_mode(0o500)).unwrap();
+        let (code, out, err) = compact_run(&n, &["2026-12-15", "--write"], "s1", None, &[]);
+        fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(code, Some(2), "{out}");
+        assert!(out.is_empty(), "{out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: cannot remove the draft {}: Permission denied (os error 13)\nThe compact file is as before: {}\nNext: fix the problem, then run blt-loop navigate compact 2026-12-15 --write again\n",
+                draft_file.display(),
+                compact_file.display()
+            )
+        );
+        assert_eq!(fs::read_to_string(&draft_file).unwrap(), draft);
+        assert_eq!(fs::read(&compact_file).ok().as_deref(), old);
+    };
+    fails(&first, None);
+    let out = compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    assert!(
+        out.ends_with(&format!("Compact file: {}\n", compact_file.display())),
+        "{out}"
+    );
+    assert!(!draft_file.exists());
+    let old = fs::read(&compact_file).unwrap();
+    fails(&second, Some(&old));
+    assert_eq!(mode_of(&compact_file), 0o600);
+    compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    assert!(!draft_file.exists());
+    assert_ne!(fs::read(&compact_file).unwrap(), old);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_names_an_unreadable_draft_or_compact_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (n, _git) = Navigator::new("navcompactunread");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let ids = index_ids(&work.join("2026-12-15.index.md"));
+    let draft_file = work.join("2026-12-15.md");
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    let first = compact_draft(&ids);
+    write_compact(&n, &first);
+    let old = fs::read(&compact_file).unwrap();
+    let second = first.replace("Proposal: short\n", "Proposal: short\nChoice: short\n");
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&second));
+    let write_again =
+        "Next: fix the problem, then run blt-loop navigate compact 2026-12-15 --write again\n";
+
+    fs::set_permissions(&compact_file, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(&work, fs::Permissions::from_mode(0o500)).unwrap();
+    let (code, out, err) = compact_run(&n, &["2026-12-15", "--write"], "s1", None, &[]);
+    fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&compact_file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: cannot read the compact file {}: Permission denied (os error 13)\n{write_again}",
+            compact_file.display()
+        )
+    );
+    assert_eq!(fs::read(&compact_file).unwrap(), old);
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), second);
+
+    fs::set_permissions(&draft_file, fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, out, err) = compact_run(&n, &["2026-12-15", "--write"], "s1", None, &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    let cannot = format!(
+        "blt-loop: cannot read the draft {}: Permission denied (os error 13)\n",
+        draft_file.display()
+    );
+    assert_eq!(err, format!("{cannot}{write_again}"));
+    let (code, out, err) = compact_run(&n, &["2026-12-15"], "s1", None, &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "{cannot}Next: fix the problem, then run blt-loop navigate compact 2026-12-15 again\n"
+        )
+    );
+    fs::set_permissions(&draft_file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), second);
+    assert_eq!(fs::read(&compact_file).unwrap(), old);
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(
+        out.contains(&format!("\nDraft: {}\n", draft_file.display())),
+        "{out}"
+    );
+    compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    assert!(!draft_file.exists());
+    assert_ne!(fs::read(&compact_file).unwrap(), old);
+    let (code, _, err) = compact_run(&n, &["2026-12-15", "--write"], "s1", None, &[]);
+    assert_eq!(code, Some(2));
+    assert!(
+        err.starts_with("blt-loop: no draft of a compact for 2026-12-15\n"),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_write_refuses_an_undecided_section_that_no_longer_passes() {
+    let (n, _git) = Navigator::new("navcompactstale");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let index = work.join("2026-12-15.index.md");
+    let ids = index_ids(&index);
+    let draft_file = work.join("2026-12-15.md");
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    write_compact(&n, &compact_draft(&ids));
+    let old = fs::read(&compact_file).unwrap();
+    let undecided = |ids: &[String]| {
+        format!(
+            "# Code\nRange: {} {}\nProposal: mixed\nText:\nWe talked about the code.\nQuote: {}\n",
+            ids[1], ids[3], ids[2]
+        )
+    };
+    let stale = undecided(&ids);
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&stale));
+    compact_talk_asking(&n, "next question about zażółć gęślą kaźń");
+    fs::remove_file(state.join("talks/2026-12-15-claude-s1.md")).unwrap();
+    let (code, out, err) = compact_run(&n, &["2026-12-15", "--write"], "s1", None, &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: draft refused\nsection 1 \"Code\": quote of unknown ID {}\nNext: fix the draft, then run blt-loop navigate compact 2026-12-15 --draft again\n",
+            ids[2]
+        )
+    );
+    assert_eq!(fs::read(&compact_file).unwrap(), old);
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), stale);
+
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let now = index_ids(&index);
+    assert_eq!((&now[1], &now[3]), (&ids[1], &ids[3]));
+    assert_ne!(now[2], ids[2]);
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&undecided(&now)));
+    let out = compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    let rows = table_rows(&out);
+    assert_eq!(rows.len(), 1, "{out}");
+    row_is(&rows[0], &["1", "10:01-10:06", "Code"], "mixed", "whole");
+    let text = fs::read_to_string(&compact_file).unwrap();
+    assert!(text.contains("Proposal: mixed\nChoice: whole\n"), "{text}");
+    assert!(!text.contains("We talked about the code."), "{text}");
+    assert!(!draft_file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_draft_save_keeps_the_old_files_when_a_write_fails() {
+    let (n, _git) = Navigator::new("navcompactstep");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let index = work.join("2026-12-15.index.md");
+    let view = work.join("2026-12-15.view.md");
+    let draft_file = work.join("2026-12-15.md");
+    let ids = index_ids(&index);
+    let old_draft = compact_draft(&ids);
+    let new_draft = old_draft.replace("# Code\n", "# New code\n");
+    let refuses = |broken: &Path| {
+        let files = [&draft_file, &view, &index];
+        let before: Vec<Option<Vec<u8>>> = files.iter().map(|path| fs::read(path).ok()).collect();
+        if broken.exists() {
+            fs::remove_file(broken).unwrap();
+        }
+        fs::create_dir(broken).unwrap();
+        let (code, out, err) =
+            compact_run(&n, &["2026-12-15", "--draft"], "s1", Some(&new_draft), &[]);
+        assert_eq!(code, Some(2), "{out}");
+        assert!(out.is_empty(), "{out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: cannot write {}: Is a directory (os error 21)\nNext: fix the problem, then give the draft again with blt-loop navigate compact 2026-12-15 --draft\n",
+                broken.display()
+            ),
+            "{broken:?}"
+        );
+        for (path, old) in files.iter().zip(&before) {
+            if *path != broken {
+                assert_eq!(&fs::read(path).ok(), old, "{path:?} after {broken:?}");
+            }
+        }
+        assert!(broken.is_dir());
+        fs::remove_dir(broken).unwrap();
+        if let Some(bytes) = &before[files.iter().position(|path| *path == broken).unwrap()] {
+            fs::write(broken, bytes).unwrap();
+        }
+    };
+    for broken in [&view, &index] {
+        refuses(broken);
+        assert!(!draft_file.exists(), "{broken:?}");
+    }
+    refuses(&draft_file);
+    assert!(!draft_file.exists());
+
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&old_draft));
+    for broken in [&view, &index] {
+        refuses(broken);
+        assert_eq!(fs::read_to_string(&draft_file).unwrap(), old_draft);
+    }
+
+    let out = compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&new_draft));
+    assert!(out.contains("| New code |"), "{out}");
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), new_draft);
+    let view_text = fs::read_to_string(&view).unwrap();
+    assert!(
+        view_text.contains(">>> Section 2 \"New code\""),
+        "{view_text}"
+    );
+    assert_eq!(index_ids(&index), ids);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_refuses_a_second_text_line_and_keeps_an_escaped_one() {
+    let (n, _git) = Navigator::new("navcompacttext");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let ids = index_ids(&work.join("2026-12-15.index.md"));
+    let draft_file = work.join("2026-12-15.md");
+    let old_draft = compact_draft(&ids);
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&old_draft));
+    let p5 = &ids[4];
+    let section = |text: &str| {
+        format!(
+            "# Later\nRange: {p5} {p5}\nProposal: short\nChoice: short\nText:\nfirst text\n{text}\nsecond text\n"
+        )
+    };
+    let twice = section("Text:");
+    let (code, out, err) = compact_run(&n, &["2026-12-15", "--draft"], "s1", Some(&twice), &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        "blt-loop: draft refused\nline 7: given twice\nNext: fix the draft, then run blt-loop navigate compact 2026-12-15 --draft again\n"
+    );
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), old_draft);
+
+    let escaped = section("\\Text:");
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&escaped));
+    assert_eq!(fs::read_to_string(&draft_file).unwrap(), escaped);
+    compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    let text = fs::read_to_string(state.join("talks/2026-12-15.compact.md")).unwrap();
+    assert!(
+        text.contains("Text, lines: 3\nfirst text\n\\Text:\nsecond text\n"),
+        "{text}"
+    );
+    talk_ok(&n, &["load"], Some("s1"));
+    let loaded = fs::read_to_string(state.join("load/claude-s1.md")).unwrap();
+    assert!(
+        loaded.contains("2026-12-15-claude-s1.md)\nfirst text\nText:\nsecond text\n"),
+        "{loaded}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_makes_no_draft_from_a_compact_of_another_day() {
+    let (n, _git) = Navigator::new("navcompactday");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let work = state.join("compact");
+    let ids = index_ids(&work.join("2026-12-15.index.md"));
+    let draft_file = work.join("2026-12-15.md");
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    write_compact(&n, &compact_draft(&ids));
+    let good = fs::read_to_string(&compact_file).unwrap();
+    let title = "# Compact of the talk of 2026-12-15\n";
+    assert!(good.starts_with(title), "{good}");
+    let other = good.replacen(title, "# Compact of the talk of 2026-12-14\n", 1);
+    fs::write(&compact_file, &other).unwrap();
+    let warning = format!(
+        "Compact file of 2026-12-15 not used: cannot read {}: it is of 2026-12-14\n",
+        compact_file.display()
+    );
+
+    let out = talk_ok(&n, &["load"], Some("s1"));
+    assert!(
+        talk_part(&out).starts_with(&format!("{warning}Loaded now: 2026-12-15 (3 KB)\n")),
+        "{out}"
+    );
+    let loaded = fs::read_to_string(state.join("load/claude-s1.md")).unwrap();
+    assert!(loaded.contains("reply about the code"), "{loaded}");
+    assert!(!loaded.contains("Short form"), "{loaded}");
+
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(
+        out.contains(&format!(
+            "\nDraft: none\nCompact file: {}\nNo draft made from the compact file: cannot read {}: it is of 2026-12-14\n",
+            compact_file.display(),
+            compact_file.display()
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("--- table ---"), "{out}");
+    assert!(!draft_file.exists());
+    assert_eq!(fs::read_to_string(&compact_file).unwrap(), other);
+
+    fs::write(&compact_file, &good).unwrap();
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(
+        out.contains(&format!("\nDraft: {}\n", draft_file.display())),
+        "{out}"
+    );
+    let (p1, p2, p3, p4, p5) = (&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]);
+    assert_eq!(
+        fs::read_to_string(&draft_file).unwrap(),
+        format!(
+            "# Private\nRange: {p1} {p1}\nProposal: whole\nChoice: whole\n\n# Code\nRange: {p2} {p4}\nProposal: mixed\nChoice: mixed\nText:\nWe talked about the code.\nQuote: {p3}\nFrom: zażółć\n\\Quote: no quote\n\n# Later\nRange: {p5} {p5}\nProposal: whole\nChoice: whole\n\n"
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_table_keeps_a_topic_with_a_bar_in_one_cell() {
+    let (n, _git) = Navigator::new("navcompactbar");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    let (p1, p5) = (&ids[0], &ids[4]);
+    let draft = format!(
+        "# A | B\nRange: {p1} {p1}\nProposal: short\nChoice: short\nText:\nwords\n\n# C \\ D\nRange: {p5} {p5}\nProposal: pointer\nText:\none line\n"
+    );
+    let check = |out: &str, choice: &str| {
+        let rows = table_rows(out);
+        assert_eq!(rows.len(), 2, "{out}");
+        row_is(&rows[0], &["1", "10:00-10:00", "A \\| B"], "short", "short");
+        row_is(
+            &rows[1],
+            &["2", "10:10-10:10", "C \\\\ D"],
+            "pointer",
+            choice,
+        );
+    };
+    check(
+        &compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&draft)),
+        "-",
+    );
+    check(
+        &compact_ok(&n, &["2026-12-15", "--write"], "s1", None),
+        "whole",
+    );
+    let text = fs::read_to_string(state.join("talks/2026-12-15.compact.md")).unwrap();
+    assert!(text.contains("\nTopic: A | B\n"), "{text}");
+    assert!(text.contains("\nTopic: C \\ D\n"), "{text}");
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let again = fs::read_to_string(state.join("compact/2026-12-15.md")).unwrap();
+    assert!(again.starts_with("# A | B\n"), "{again}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_list_keeps_both_sizes_when_all_sections_fall_back() {
+    let (n, _git) = Navigator::new("navcompactback");
+    n.ok(&["make"]);
+    let transcript = compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    let draft = format!(
+        "# Code\nRange: {} {}\nProposal: mixed\nChoice: mixed\nText:\nWe talked about the code.\nQuote: {}\nFrom: zażółć\n",
+        ids[1], ids[3], ids[2]
+    );
+    write_compact(&n, &draft);
+    let compact_file = state.join("talks/2026-12-15.compact.md");
+    let good = fs::read_to_string(&compact_file).unwrap();
+    let changed = good.replacen("zażółć gęślą jaźń\n", "zażółć gęślą kaźń\n", 1);
+    assert_ne!(changed, good);
+    fs::write(&compact_file, &changed).unwrap();
+    let warning = format!(
+        "Compact file of 2026-12-15: section 1 \"Code\" not used, read in the normal way: quote of {} changed\n",
+        ids[2]
+    );
+    assert_eq!(
+        talk_ok(&n, &["load", "--list"], Some("s1")),
+        format!("{warning}2026-12-15 3 KB, compact 3 KB\nTotal: 3 KB\n")
+    );
+    let out = talk_ok(&n, &["load", "--day", "2026-12-15"], Some("s1"));
+    assert!(
+        talk_part(&out).starts_with(&format!("{warning}Loaded now: 2026-12-15 (3 KB)\n")),
+        "{out}"
+    );
+    let long = COMPACT_LONG.repeat(20);
+    let full_text = format!(
+        "{}\n## 10:00 person\nprivate words of the day\n\n## 10:01 navigator\nreply about the code\n\n## 10:05 person\nnext question about zażółć gęślą jaźń\n\n## 10:06 navigator\n{long}\n\n## 10:10 person\nlater private words\n",
+        day_head(&state, "2026-12-15", "s1", &transcript)
+    );
+    assert_eq!(
+        fs::read_to_string(state.join("load/claude-s1.md")).unwrap(),
+        format!("{LOAD_FRAME}{full_text}")
+    );
+    assert_eq!(
+        talk_ok(&n, &["load", "--list"], Some("s1")),
+        format!("{warning}2026-12-15 3 KB, compact 3 KB loaded\nTotal: 3 KB\n")
+    );
+    fs::write(&compact_file, &good).unwrap();
+    let out = talk_ok(&n, &["load", "--day", "2026-12-15"], Some("sk"));
+    assert!(
+        talk_part(&out).contains("\nLoaded now: 2026-12-15 (1 KB, compact)\n"),
+        "{out}"
+    );
+    fs::write(&compact_file, &changed).unwrap();
+    let out = talk_ok(&n, &["load"], Some("sk"));
+    assert!(
+        out.ends_with(&format!(
+            "{warning}Loaded now: none\nLoaded before: 2026-12-15 (3 KB, compact)\nNot loaded: none\nTotal: 0 KB\nAll chosen days are loaded already. No load file.\n"
+        )),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_loses_no_part_of_a_day() {
+    let (n, _git) = Navigator::new("navcompactall");
+    n.ok(&["make"]);
+    let path = n.home.join("claude/projects/project/s1.jsonl");
+    let user = |id: &str, time: &str, text: &str| {
+        json!({"type": "user", "uuid": id, "timestamp": time, "sessionId": "s1",
+               "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+    };
+    let said = |id: &str, time: &str, content: Value| {
+        json!({"type": "assistant", "uuid": id, "timestamp": time, "sessionId": "s1",
+               "message": {"role": "assistant", "content": content}})
+    };
+    let tool = |id: &str| json!([{"type": "tool_use", "id": id, "name": "Bash", "input": {"description": "step"}}]);
+    let text = |words: &str| json!([{"type": "text", "text": words}]);
+    let mut records = vec![
+        user("u1", "2026-12-17T09:00:00Z", "before the sections"),
+        said("a1", "2026-12-17T09:01:00Z", text("section one words")),
+        said("a2", "2026-12-17T09:02:00Z", tool("t1")),
+        said("a3", "2026-12-17T09:03:00Z", text("section one end")),
+        user("u2", "2026-12-17T09:04:00Z", "gap words"),
+        said("a4", "2026-12-17T09:05:00Z", tool("t2")),
+        user("u3", "2026-12-17T09:06:00Z", "section two words"),
+    ];
+    nav_write_jsonl(&path, &records);
+    compact_ok(&n, &["2026-12-17"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-17.index.md"));
+    assert_eq!(ids.len(), 5, "{ids:?}");
+    let index = fs::read_to_string(state.join("compact/2026-12-17.index.md")).unwrap();
+    assert!(index.contains("\n(09:02-09:02: 1 work lines)\n"), "{index}");
+    let draft = format!(
+        "# One\nRange: {} {}\nProposal: short\nChoice: short\nText:\nShort one.\n# Two\nRange: {} {}\nProposal: pointer\nChoice: pointer\nText:\nPointer two.\n",
+        ids[1], ids[2], ids[4], ids[4]
+    );
+    compact_ok(&n, &["2026-12-17", "--draft"], "s1", Some(&draft));
+    let out = compact_ok(&n, &["2026-12-17", "--write"], "s1", None);
+    assert!(
+        out.contains("|\n09:00-09:00 in no section: loaded in the normal way\n09:04-09:05 in no section: loaded in the normal way\nBefore: "),
+        "{out}"
+    );
+    records.push(user("u4", "2026-12-17T09:30:00Z", "talk after the compact"));
+    nav_write_jsonl(&path, &records);
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-17T10:00:00Z", "user", "second session words")],
+    );
+    compact_ok(&n, &["2026-12-17", "--drop"], "s2", None);
+    let out = talk_ok(&n, &["load", "--day", "2026-12-17"], Some("s1"));
+    let now = talk_part(&out).lines().next().unwrap();
+    assert!(
+        now.starts_with("Loaded now: 2026-12-17 (") && now.ends_with(" KB, compact)"),
+        "{out}"
+    );
+    let compact = fs::read_to_string(state.join("load/claude-s1.md")).unwrap();
+    for kept in [
+        "\n## 09:00 person\nbefore the sections\n",
+        "\n(Short form of the talk \"One\", 09:01-09:03, original in 2026-12-17-claude-s1.md)\nShort one.\n",
+        "\n## 09:04 person\ngap words\n",
+        "\n(09:05-09:05: 1 work lines)\n",
+        "\n(Short form of the talk \"Two\", 09:06-09:06, original in 2026-12-17-claude-s1.md) Pointer two.\n",
+        "\n## 09:30 person\ntalk after the compact\n",
+        "\n## 10:00 person\nsecond session words\n",
+    ] {
+        assert!(compact.contains(kept), "{kept:?}: {compact}");
+    }
+    let out = talk_ok(&n, &["load", "--full", "--day", "2026-12-17"], Some("s2"));
+    let now = talk_part(&out).lines().next().unwrap();
+    assert!(
+        now.starts_with("Loaded now: 2026-12-17 (") && now.ends_with(" KB)"),
+        "{out}"
+    );
+    let full = fs::read_to_string(state.join("load/claude-s2.md")).unwrap();
+    let covered = [
+        "## 09:01 navigator\nsection one words",
+        "(09:02-09:02: 1 work lines)",
+        "## 09:03 navigator\nsection one end",
+        "## 09:06 person\nsection two words",
+    ];
+    let day = &full[full.find("\n# 2026-12-17\n").unwrap()..];
+    let mut blocks = 0;
+    for block in day.split("\n\n").map(|block| block.trim_matches('\n')) {
+        if block.is_empty() || block == "# 2026-12-17" {
+            continue;
+        }
+        blocks += 1;
+        assert!(
+            compact.contains(block) != covered.contains(&block),
+            "{block:?}:\n{compact}"
+        );
+    }
+    assert_eq!(blocks, 11, "{day}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_role_texts_name_the_rules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compact = fs::read_to_string(root.join("loop/roles/compact.md")).unwrap();
+    for rule in [
+        "  - private talk: `whole`;\n",
+        "  - project work that is in the issue notes or documents: `pointer`;\n",
+        "  - a section with both: `mixed`, with the private words as quotes;\n",
+        "  - when not sure: `whole`.\n",
+        "A section the person did not decide stays whole.",
+        "\"the rest is ok\"",
+        "Only after a yes, run\n   `{{LOOP}} navigate compact DAY --write`",
+        "When your agent compacted the context during this talk, run\n`{{LOOP}} navigate compact DAY` again",
+        "Write the texts in the language of the talk.",
+        "Do not\n   ask about each section",
+        "Parts in no section stay whole. Propose sections for them: new talk,\n  gaps and the parts of a `Left out:` section.",
+        "`Left out:` line names an old section that no longer matches the talk.\n  Tell the person about it in one line.",
+        "## Talk\n\n- Use plain words in the language of the talk, not the words of the draft\n  (Proposal, Choice, pointer, IDs). Do not show the whole table again\n  after each small change.\n- The person can think aloud, stay with a memory or change their mind.\n  Do not push each answer toward a choice.\n",
+        "only when a part of DAY\n  is not in your context. To copy `From:` and `To:`, look up that one\n  part in the view by its ID.",
+        "`To: ` or `\\`, and before a text line `Text:`; the tool takes it away.\n  A second `Text:` with no `\\` is refused.\n",
+    ] {
+        assert!(compact.contains(rule), "{rule}");
+    }
+    let navigator = fs::read_to_string(root.join("loop/roles/navigator.md")).unwrap();
+    for rule in [
+        "`{{LOOP}} navigate compact [YYYY-MM-DD]`",
+        "`Draft of a compact: DAY (...)`",
+        "`load --full` reads the day files",
+    ] {
+        assert!(navigator.contains(rule), "{rule}");
+    }
+    let readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
+    for form in [
+        "`blt-loop navigate compact [YYYY-MM-DD] [--draft | --write | --drop]`",
+        "`blt-loop navigate load [--full] [--today | --days N | --day YYYY-MM-DD | --all]`",
+        "    compact [YYYY-MM-DD] [--draft | --write | --drop]\n",
+    ] {
+        assert!(readme.contains(form), "{form}");
+    }
+}
+
+#[cfg(unix)]
+fn compact_in(n: &Navigator, dir: &Path, args: &[&str], sid: &str) -> String {
+    let mut full = vec!["compact"];
+    full.extend_from_slice(args);
+    talk_in(n, dir, &full, sid)
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_and_list_in_another_project_add_no_session_there() {
+    let (n, _git) = Navigator::new("navcompactapart");
+    n.ok(&["make"]);
+    let other = n.main.parent().unwrap().join("other-proj");
+    init_blt_repo(&other);
+    let (code, _, err) = n.run_in(&other, &["make"]);
+    assert_eq!(code, Some(0), "{err}");
+    compact_talk(&n);
+    talk_in(&n, &other, &[], "s1");
+    compact_in(&n, &other, &["2026-12-15"], "s1");
+    let other_dir = navigator_dir_of(&n, "claude:s1");
+    let ids = index_ids(&other_dir.join("compact/2026-12-15.index.md"));
+    let draft =
+        compact_draft(&ids).replace("Proposal: short\n", "Proposal: short\nChoice: short\n");
+    let mut command = n.command(&other, &["compact", "2026-12-15", "--draft"]);
+    command
+        .env("TZ", "UTC")
+        .env("CLAUDE_CONFIG_DIR", n.home.join("claude"))
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_SESSION_ID", "s1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    send_input(&mut child, draft.as_bytes());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    compact_in(&n, &other, &["2026-12-15", "--write"], "s1");
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-16T10:00:00Z", "user", "words of proj")],
+    );
+    talk_in(&n, &n.main, &[], "s2");
+    assert_ne!(navigator_dir_of(&n, "claude:s2"), other_dir);
+    let own = talk_in(&n, &other, &["load", "--list"], "s1");
+    assert!(own.starts_with("2026-12-15 3 KB, compact "), "{own}");
+    let kept = kept_talk(&other_dir);
+    let line = format!(
+        "This session is the navigator of Proj ({}) and is not added here.\n",
+        fs::canonicalize(&n.main).unwrap().display()
+    );
+
+    let list = talk_in(&n, &other, &["load", "--list"], "s2");
+    assert_eq!(list, format!("{line}{own}"));
+    assert_eq!(kept_talk(&other_dir), kept);
+
+    let out = compact_in(&n, &other, &["2026-12-15"], "s2");
+    assert!(out.starts_with(&format!("{line}Role:  compact\n")), "{out}");
+    assert_eq!(kept_talk(&other_dir), kept);
+    let out = compact_in(&n, &other, &["2026-12-15", "--drop"], "s2");
+    assert!(out.starts_with(&format!("{line}Draft removed: ")), "{out}");
+    assert_eq!(kept_talk(&other_dir), kept);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_hook_compact_sizes_the_newest_day_by_its_compact_file() {
+    let (n, _git) = Navigator::new("navhookcompact");
+    n.ok(&["make"]);
+    let big = "x".repeat(65 * 1024);
+    let lines = [
+        (
+            "u1",
+            "2026-12-14T10:00:00Z",
+            "user",
+            "words of the day before",
+        ),
+        ("u2", "2026-12-15T10:00:00Z", "user", big.as_str()),
+        ("u3", "2026-12-15T10:05:00Z", "user", "small end"),
+    ];
+    let path = talk_transcript(&n, "s1", &lines);
+    talk_ok(&n, &[], Some("s1"));
+    let input = json!({"session_id": "s1", "transcript_path": path.display().to_string(),
+                       "cwd": n.main.display().to_string(), "hook_event_name": "SessionStart",
+                       "source": "compact"})
+    .to_string();
+    let ask = |days: &str| {
+        format!("blt-loop navigate load --days {days} and read the file it names, whole.")
+    };
+    let (code, out, err) = hook_run(&n, &n.main, &input, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(hook_context(&out).ends_with(&ask("1")), "{out}");
+
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    let draft = format!(
+        "# All\nRange: {} {}\nProposal: pointer\nChoice: pointer\nText:\nThe big words.\n",
+        ids[0], ids[1]
+    );
+    compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&draft));
+    compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    let list = talk_ok(&n, &["load", "--list"], Some("s1"));
+    assert!(
+        list.starts_with("2026-12-15 66 KB, compact 1 KB\n"),
+        "{list}"
+    );
+    let before = kept_talk(&state);
+    let (code, out, err) = hook_run(&n, &n.main, &input, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(hook_context(&out).ends_with(&ask("2")), "{out}");
+    assert_eq!(kept_talk(&state), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_load_puts_the_draft_notice_with_the_lists_before_the_notes() {
+    let (n, _git) = Navigator::new("navloaddraftnotes");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    compact_ok(&n, &["2026-12-15"], "s1", None);
+    let state = talk_state(&n);
+    let ids = index_ids(&state.join("compact/2026-12-15.index.md"));
+    compact_ok(
+        &n,
+        &["2026-12-15", "--draft"],
+        "s1",
+        Some(&compact_draft(&ids)),
+    );
+    let out = talk_ok(&n, &["load"], Some("s1"));
+    let notice = "Draft of a compact: 2026-12-15 (blt-loop navigate compact 2026-12-15 to go on)\n";
+    let part = talk_part(&out);
+    assert!(
+        part.starts_with(&format!("{notice}Loaded now: 2026-12-15 (")),
+        "{out}"
+    );
+    let (_, notes) = out.split_once("\n--- notes ---\n\n").unwrap();
+    assert!(!notes.contains(notice), "{notes}");
+    assert_eq!(out.matches(notice).count(), 1, "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_compact_puts_the_long_line_and_the_read_line_first() {
+    let (n, _git) = Navigator::new("navcompactlong");
+    n.ok(&["make"]);
+    compact_talk(&n);
+    let short = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(!short.contains(LONG_LINE), "{short}");
+    let state = talk_state(&n);
+    let index = state.join("compact/2026-12-15.index.md");
+    let view = state.join("compact/2026-12-15.view.md");
+    let ids = index_ids(&index);
+    let topic = "t".repeat(26_000);
+    let draft = compact_draft(&ids).replace("# Private\n", &format!("# Private {topic}\n"));
+    let out = compact_ok(&n, &["2026-12-15", "--draft"], "s1", Some(&draft));
+    assert!(
+        out.starts_with(&format!("{LONG_LINE}Role:  compact\n")),
+        "{out:.300}"
+    );
+    assert_eq!(out.matches(LONG_LINE).count(), 1);
+
+    let out = compact_ok(&n, &["2026-12-15"], "s1", None);
+    assert!(
+        out.starts_with(&format!("{LONG_LINE}Role:  compact\n")),
+        "{out:.300}"
+    );
+    assert_eq!(out.matches(LONG_LINE).count(), 1);
+    let read = format!("Read {} now, whole.\n", index.display());
+    let head: String = out.chars().take(2_000).collect();
+    assert!(head.contains(&read), "{head}");
+    assert!(
+        out.ends_with(&format!(
+            "\n{read}When this talk is not in your context (another session, an older day, after a compaction), read {} too, whole, in parts if needed.\n",
+            view.display()
+        )),
+        "{out:.300}"
+    );
+
+    let out = compact_ok(&n, &["2026-12-15", "--write"], "s1", None);
+    assert!(
+        out.starts_with(&format!("{LONG_LINE}| No. |")),
+        "{out:.300}"
+    );
+    assert_eq!(out.matches(LONG_LINE).count(), 1);
 }

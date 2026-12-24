@@ -1126,9 +1126,10 @@ written, no file of the state directory is changed. `navigate` and
 `This session is not added here: cannot write PATH: ERROR` and go on
 without this session.
 
-`blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all]`
+`blt-loop navigate load [--full] [--today | --days N | --day YYYY-MM-DD | --all]`
 gives the notes and the past talk with the person. Give at most one
-option; no option is the same as `--all`. Only days with a talk count,
+option, and `--full` before or after it; no option is the same as
+`--all`. Only days with a talk count,
 newest first: `--days 5` is the 5 newest of them. `--today` and `--day`
 with no talk on that day say so and load no other day. `load`:
 
@@ -1185,7 +1186,80 @@ refuses with the error and a `Next:` line and changes nothing it keeps.
 the day files of the sessions in `sessions` again and gives each of their
 days with a talk and its size, newest first, ` loaded` after the days this
 session has loaded, and `Total`. It loads nothing: no talk into the
-context, no load file, no day marked as loaded.
+context, no load file, no day marked as loaded. `--full` with `--list`,
+or two times, is refused with the usage.
+
+`blt-loop navigate compact [YYYY-MM-DD] [--draft | --write | --drop]`
+makes a short form of the talk of one day (no day: today, local time)
+with the person. The navigator proposes; the person decides; the tool
+writes the file and copies each word for word part from the day files.
+Each call first adds the session and writes the day files again, as
+`load` does; `compact` itself writes nothing in a day file. A day with no
+talk is refused with `no talk on DAY`.
+
+- No option: prints `Role:  compact`, `Root:`, `Day:`, `Draft:` and
+  `Compact file:` (path or `none`), the warning lines, the `Read` lines,
+  the role text `loop/roles/compact.md`, the table of the draft when there
+  is one, and the `Read` lines again. It writes, in `compact/` of the
+  state directory, the index `DAY.index.md` (one line for each kept part:
+  ID, time, kind, size, first words; and each line in brackets) and the
+  view `DAY.view.md` (the talk of the day with ` [ID]` after each kept
+  part's heading and the sections of the draft marked). With no draft and
+  a compact file, it first makes the draft from the compact file; a
+  section that no longer matches the talk is left out with a line
+  `Left out: section K "TOPIC": REASON`, and its parts are in no section.
+- `--draft`: reads the whole draft on stdin. When all checks pass, it
+  keeps it as `compact/DAY.md` and prints the table; else it refuses with
+  `blt-loop: draft refused`, one line for each problem and `Next:`, and
+  keeps the old draft.
+- A draft that is there but cannot be read: each command but `--drop`
+  refuses with its path and the error.
+- `--write`: checks the draft again and writes the compact file
+  `talks/DAY.compact.md`; a section with no `Choice:` is written `whole`.
+  Then it removes the draft and prints the table and the path. When it
+  cannot read an old compact file, it refuses before it writes. When it
+  cannot remove the draft, it puts the old compact file back (or removes
+  the new one), keeps the draft and refuses.
+- `--drop`: removes the draft; the compact file stays.
+
+Each kept part of a day file has an ID: 8 hex letters of a 64-bit FNV-1a
+hash of the day file name, the part's kind (person, navigator or report)
+and its words. The time is not in the hash, so a run in another time zone
+gives the same IDs. The second equal part of a file gets `-2`, the third
+`-3`. A section is a range of kept parts of
+one day file, `FROM-ID TO-ID`, with the lines in brackets between them.
+Its form is `whole` (word for word), `short` (some sentences), `pointer`
+(one line) or `mixed` (a text with quotes). A quote is `Quote: ID`, with
+`From: WORDS` and `To: WORDS` under it for a piece; the tool copies the
+words, and refuses a quote that is not in the part. Before a `short`,
+`pointer` or `mixed` text, the load file has one line in brackets: that
+it is a short form, the topic, the times and the day file with the
+original. The table gives, for each section, its number, times, topic,
+size before, proposal, choice (`-` when not decided) and size after; then
+each run of parts in no section; then `Before: N KB, after: N KB`.
+
+The compact file has no machine path. It names the day, each day file it
+covers (agent, session, times) and each section with its text and the
+bytes of each quote. A day with a compact file is read by `load` per day
+file: each section in place of its range, all else as before. A day file
+it does not name (for example a later session) and talk after the compact
+are read as before. A section whose IDs are no longer in its day file in
+order, or whose quote is no longer the same bytes, is read in the normal
+way, with one warning line; so is the whole day when the compact file
+cannot be read. The file `loaded/AGENT-SID` keeps `day DAY` or
+`day DAY compact`; a load with no `--full` leaves out a day loaded in
+either form, and `--full` loads a day loaded `compact` again in full. A
+day read now through its compact file is `DAY (N KB, compact)` in
+`Loaded now`. In `Loaded before`, the mark `compact` comes only from
+`loaded/AGENT-SID`: a day loaded `compact` is `DAY (N KB, compact)`, with
+N what this load would read for it (the normal size when the compact file
+is not used), and `DAY (compact)` in a `--full` load, which reads no
+compact file. `--list` gives
+`DAY N KB, compact M KB` for each day with a compact file that can be
+read (M is N when no section of it is used). `load` and `load --list` never read a draft;
+for each draft they print `Draft of a compact: DAY (blt-loop navigate
+compact DAY to go on)`. Drafts, views and compact files hold private
+talk, as day files do, and stay in the state directory.
 
 The day files are in `talks/` of the state directory, one for each local
 day and session: `DAY-AGENT-SID.md`. Each starts with `# DAY`,
@@ -1306,8 +1380,9 @@ nothing (`blt-loop navigate` prints them in its rules):
     move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
     rename chapter CHAPTER NEW
     rename topic [CHAPTER.]TOPIC NEW
-    load [--today | --days N | --day YYYY-MM-DD | --all]
+    load [--full] [--today | --days N | --day YYYY-MM-DD | --all]
     load --list
+    compact [YYYY-MM-DD] [--draft | --write | --drop]
 
 `find TEXT` prints open notes in full. A closed note is one line: place,
 number, state, and about 160 characters around the first match, cut at

@@ -147,6 +147,7 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
                 ("LOOP", LOOP),
             ],
         ),
+        "compact" => (Output("navigate/compact", 0, "stdout"), &[("LOOP", LOOP)]),
         "contract-audit" => (
             Output("design/lifecycle", 4, "stdout"),
             &[("ID", "B1"), ("BLT", BLT)],

@@ -1,0 +1,39 @@
+[
+  {
+    "files": {
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/compact": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/compact/2026-12-15.index.md": {
+        "file": "# Index of 2026-12-15\nOne line for each kept part: ID TIME KIND SIZE START (SIZE in bytes, START the first 60 letters of the words), and each line in brackets.\n\nDay file: 2026-12-15-claude-s1.md\n78044412 10:00 person 41 private words of the day\n092f8e4d 10:01 navigator 40 reply about the code\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/compact/2026-12-15.view.md": {
+        "file": "\n# 2026-12-15\nDay file: <case>/xdg/state/blt-loop/1111111111111111/navigator/talks/2026-12-15-claude-s1.md\nAgent: claude\nSession: s1\nTranscript: <case>/claude/projects/project/s1.jsonl\n\n## 10:00 person [78044412]\nprivate words of the day\n\n## 10:01 navigator [092f8e4d]\nreply about the code\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/root": {
+        "file": "<case>/work"
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/sessions": {
+        "file": "claude:s1\t<case>/claude/projects/project/s1.jsonl\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/talks": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/navigator/talks/2026-12-15-claude-s1.md": {
+        "file": "# 2026-12-15\nAgent: claude\nSession: s1\nTranscript: <case>/claude/projects/project/s1.jsonl\n\n## 10:00 person\nprivate words of the day\n\n## 10:01 navigator\nreply about the code\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  compact\nRoot:  <case>/work\nDay:   2026-12-15\nDraft: none\nCompact file: none\nRead <case>/xdg/state/blt-loop/1111111111111111/navigator/compact/2026-12-15.index.md now, whole.\nWhen this talk is not in your context (another session, an older day, after a compaction), read <case>/xdg/state/blt-loop/1111111111111111/navigator/compact/2026-12-15.view.md too, whole, in parts if needed.\n\n--- instructions ---\n\n# Role: compact\n\nYou and the person make a short form of the talk of `Day:` above. You\npropose and the person decides; the tool writes the file and copies the\nword for word parts. During this talk write no code and start no role.\n\n## Read\n\n- Read the index file named above, whole.\n- Read the view file, whole, in parts if needed, only when a part of DAY\n  is not in your context. To copy `From:` and `To:`, look up that one\n  part in the view by its ID.\n- When the output has a table, the draft is there: go on from it. A\n  `Left out:` line names an old section that no longer matches the talk.\n  Tell the person about it in one line.\n\n## Sections and proposals\n\n- Make sections by topic, in time order, about 8 to 15 for a full day. A\n  section is the kept parts of one day file from FROM-ID to TO-ID, both\n  in; for one part, give the same ID twice. Sections do not overlap.\n- Parts in no section stay whole. Propose sections for them: new talk,\n  gaps and the parts of a `Left out:` section.\n- Forms: `whole` (word for word), `short` (some sentences), `pointer`\n  (one line), `mixed` (quotes and a short text). Read the talk, decide\n  what is private, and propose:\n  - private talk: `whole`;\n  - project work that is in the issue notes or documents: `pointer`;\n  - other project work: `short`;\n  - a section with both: `mixed`, with the private words as quotes;\n  - when not sure: `whole`.\n- Write the texts in the language of the talk. Keep key words of the\n  person in \"...\" marks.\n\n## Draft\n\nGive the whole draft on stdin:\n`blt-loop navigate compact DAY --draft`. One block for each section:\n\n```\n# TOPIC\nRange: FROM-ID TO-ID\nProposal: whole|short|pointer|mixed\nChoice: whole|short|pointer|mixed\nText:\nLINES\n```\n\n- Put `Choice:` only when the person decided.\n- Give `Text:` when the choice, else the proposal, is not `whole` (a\n  `whole` section may keep it). It goes on to the next line starting `# `.\n- Inside `Text:`, a `Quote: ID` line copies all words of that kept part;\n  it must be in the same section. Under it, `From: WORDS` (else the start\n  of the part) and/or `To: WORDS` (the first match after `From`, else the\n  end of the part) take a piece. `From` must be in the part only once.\n- Put a `\\` before a text line that starts with `# `, `Quote: `, `From: `,\n  `To: ` or `\\`, and before a text line `Text:`; the tool takes it away.\n  A second `Text:` with no `\\` is refused.\n\n## Talk\n\n- Use plain words in the language of the talk, not the words of the draft\n  (Proposal, Choice, pointer, IDs). Do not show the whole table again\n  after each small change.\n- The person can think aloud, stay with a memory or change their mind.\n  Do not push each answer toward a choice.\n\n1. With no table yet, give your first draft with `--draft`. Show the\n   table and say in a few lines what you would do and why. Do not\n   ask about each section; let the person choose what to look at.\n2. When they ask to see a section (\"show me 11\"), show it in the talk,\n   whole or as the proposed text. Do not change the draft yet.\n3. When they decide, or ask to change, split or join sections, put\n   `Choice:` and the text they want, and give the draft again.\n4. A section the person did not decide stays whole. Do not put\n   `Choice: whole` in it yourself. When the person says \"the rest is ok\",\n   put `Choice:` equal to `Proposal:` in each section with no `Choice:`.\n5. At the end show the table with the choices and the size before and\n   after. Ask for a yes. Only after a yes, run\n   `blt-loop navigate compact DAY --write`, and tell the person the path\n   of the compact file.\n6. Only when the person wants to stop with no compact, run\n   `blt-loop navigate compact DAY --drop`. When they only stop for now,\n   keep the draft.\n\nWhen your agent compacted the context during this talk, run\n`blt-loop navigate compact DAY` again and go on from the table.\n\nRead <case>/xdg/state/blt-loop/1111111111111111/navigator/compact/2026-12-15.index.md now, whole.\nWhen this talk is not in your context (another session, an older day, after a compaction), read <case>/xdg/state/blt-loop/1111111111111111/navigator/compact/2026-12-15.view.md too, whole, in parts if needed.\n"
+  }
+]

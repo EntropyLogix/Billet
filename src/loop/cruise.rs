@@ -805,7 +805,7 @@ fn wait_for_reason(
         let has_msg = matches!(
             &shared_dir,
             crate::navigate::SharedDir::Ready(dir)
-                if crate::navigate::channel::has_unread(dir, root)
+                if crate::navigate::channel::has_wake(dir, root)
         );
         let Some(peeked) = engine::peek_batch_in_run(paths, run_id, &paths.offset)? else {
             return wait_gone(prefix);
@@ -905,7 +905,7 @@ fn wait_cruise(
         let has_msg = matches!(
             &shared_dir,
             crate::navigate::SharedDir::Ready(dir)
-                if crate::navigate::channel::has_unread(dir, root)
+                if crate::navigate::channel::has_wake(dir, root)
         );
         let Some(new) = engine::peek_in_run(paths, run_id, &paths.offset)? else {
             return engine::print_run_gone(prefix, &seen);

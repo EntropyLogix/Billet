@@ -1914,68 +1914,79 @@ impl Nav {
         Ok(Setup::Done)
     }
 
-    fn say(&mut self, args: &[&[u8]], allow: bool) -> R<()> {
-        let (by, text) = if args.first().is_some_and(|arg| *arg == b"--person") {
-            (
-                "person-through",
-                args.get(1..).unwrap_or_default().join(&b" "[..]),
-            )
-        } else if allow && args.first().is_some_and(|arg| *arg == b"--allow") {
-            ("project", args.get(1..).unwrap_or_default().join(&b" "[..]))
-        } else if crate::session::own_agent().is_empty() {
-            ("person", args.join(&b" "[..]))
-        } else {
-            ("project", args.join(&b" "[..]))
-        };
-        if text.is_empty()
-            || (allow
-                && !args.first().is_some_and(|arg| *arg == b"--allow")
-                && !args.first().is_some_and(|arg| *arg == b"--person"))
-        {
+    fn say(&mut self, args: &[&[u8]]) -> R<()> {
+        let mut words: Vec<&[u8]> = Vec::new();
+        let mut spec: Option<&[u8]> = None;
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            if *arg == b"--wake" {
+                match (spec, rest.next()) {
+                    (None, Some(value)) => spec = Some(value),
+                    _ => return Err(deny(&[USAGE])),
+                }
+            } else {
+                words.push(arg);
+            }
+        }
+        let text = words.join(&b" "[..]);
+        if text.is_empty() {
             return Err(deny(&[USAGE]));
         }
+        let by = if crate::session::own_agent().is_empty() {
+            "person"
+        } else {
+            "project"
+        };
         let notes = self.channel_notes()?;
-        if by == "project"
-            && !allow
-            && self.loop_file.navigator_talk(&self.root).unwrap_or("ask") != "free"
-        {
-            return Err(deny(&[
-                b"talk is ask.",
-                &self.next(&cat(&[b"say --allow ", &crate::quote(&text, false)])),
-            ]));
-        }
-        let message = channel::say_as(&notes, &self.root_path, &text, by)
+        let wake = match spec {
+            None => Vec::new(),
+            Some(raw) => {
+                let raw = std::str::from_utf8(raw)
+                    .map_err(|_| deny(&[b"the names in --wake are not valid UTF-8 text."]))?;
+                channel::resolve_wake(&notes, &self.root_path, raw)
+                    .map_err(|error| self.channel_failed(error))?
+            }
+        };
+        let message = channel::say_as(&notes, &self.root_path, &text, by, &wake)
             .map_err(|error| self.channel_failed(error))?;
+        let sent =
+            channel::say_recipients(&notes, &self.root_path, &wake).unwrap_or(channel::Sent {
+                signature: message.project.clone(),
+                woken: Vec::new(),
+                later: Vec::new(),
+            });
+        let signature = if by == "person" {
+            format!("person, {}", message.project)
+        } else {
+            sent.signature
+        };
         self.emit(&cat(&[
             b"Message ",
             message.seq.to_string().as_bytes(),
-            b" sent\n",
+            b" sent as ",
+            signature.as_bytes(),
+            b"\n",
         ]));
-        let (listening, others) =
-            channel::say_recipients(&notes, &self.root_path).unwrap_or_default();
         self.emit(&cat(&[
-            b"Listens now: ",
-            if listening.is_empty() {
+            b"Woken now: ",
+            if sent.woken.is_empty() {
                 b"none".to_vec()
             } else {
-                listening.join(", ").into_bytes()
+                sent.woken.join(", ").into_bytes()
             }
             .as_slice(),
             b"\n",
         ]));
-        if others.is_empty() {
-            self.emit(b"Reads at its next start: none\n");
+        if sent.later.is_empty() {
+            self.emit(b"Reads later: none\n");
         } else {
-            let rows = others
+            let rows = sent
+                .later
                 .iter()
                 .map(|(name, seen)| format!("{name} (seen {seen})"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            self.emit(&cat(&[
-                b"Reads at its next start: ",
-                rows.as_bytes(),
-                b"\n",
-            ]));
+            self.emit(&cat(&[b"Reads later: ", rows.as_bytes(), b"\n"]));
         }
         Ok(())
     }
@@ -3249,7 +3260,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     match first {
         b"" => usage(),
         b"make" if rest.is_empty() => nav.make(),
-        b"say" => nav.say(rest, rest.first().is_some_and(|arg| *arg == b"--allow")),
+        b"say" => nav.say(rest),
         b"inbox" => nav.inbox(rest),
         b"commit" if rest.is_empty() => nav.commit_command(),
         b"chapter" if rest.len() >= 2 => nav.chapter(rest[0], &joined(&rest[1..])),

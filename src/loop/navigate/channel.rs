@@ -19,7 +19,18 @@ pub(crate) struct Message {
     pub text: String,
     pub by: String,
     pub display: String,
+    pub wake: Option<Vec<String>>,
 }
+
+impl Message {
+    fn wakes(&self, reader: &str) -> bool {
+        self.wake
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == ALL || id == reader))
+    }
+}
+
+pub(crate) const ALL: &str = "all";
 
 #[derive(Clone, Debug)]
 pub(crate) struct ChannelRead {
@@ -30,6 +41,8 @@ pub(crate) struct ChannelRead {
     pub other_writers: Vec<String>,
     pub listening: Vec<String>,
     pub next_start: Vec<(String, String)>,
+    pub names: Vec<(String, String)>,
+    pub wake: bool,
     unreadable: bool,
 }
 
@@ -405,6 +418,17 @@ fn parse_message(line: &[u8], writer: &str, last: u64) -> Result<Message, String
         valid_text(object.get("time")).ok_or_else(|| "time is missing or invalid".to_string())?;
     let text =
         valid_text(object.get("text")).ok_or_else(|| "text is missing or invalid".to_string())?;
+    let wake = match object.get("wake") {
+        None => None,
+        Some(Value::Array(items)) => Some(
+            items
+                .iter()
+                .map(|item| item.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| "wake is not a list of text".to_string())?,
+        ),
+        Some(_) => return Err("wake is not a list of text".to_string()),
+    };
     Ok(Message {
         seq,
         sender: writer.to_string(),
@@ -413,6 +437,7 @@ fn parse_message(line: &[u8], writer: &str, last: u64) -> Result<Message, String
         text,
         by,
         display: project,
+        wake,
     })
 }
 
@@ -662,6 +687,11 @@ fn display_names(states: &[(String, StateData)]) -> BTreeMap<String, String> {
                 }
             }
         };
+        let shown = if shown == ALL {
+            format!("{ALL} ({machine})")
+        } else {
+            shown
+        };
         out.insert(writer.to_string(), shown);
     }
     out
@@ -720,7 +750,7 @@ fn read_snapshot(
         let shown_name = names.get(id).cloned().unwrap_or_else(|| id.clone());
         for message in &mut messages {
             message.display = if message.by == "person" {
-                "person".into()
+                format!("person, {}", message.project)
             } else if message.by == "person-through" {
                 format!("person, through {shown_name}")
             } else {
@@ -730,10 +760,12 @@ fn read_snapshot(
         by_writer.insert(id.clone(), messages);
     }
     let mut all = Vec::new();
+    let mut wake = false;
     for (id, messages) in &by_writer {
         let mark = own_state.read.get(id).copied().unwrap_or(0);
         for message in messages {
             if is_unread_for(own, id, message, mark) {
+                wake |= message.wakes(own);
                 all.push(message.clone());
             }
         }
@@ -805,6 +837,16 @@ fn read_snapshot(
             other_writers,
             listening,
             next_start,
+            names: states
+                .iter()
+                .map(|(id, _)| {
+                    (
+                        id.clone(),
+                        names.get(id).cloned().unwrap_or_else(|| id.clone()),
+                    )
+                })
+                .collect(),
+            wake,
             unreadable: any_unreadable,
         },
         next_read,
@@ -847,6 +889,7 @@ fn say_as_at(
     root: &Path,
     text: &[u8],
     by: &str,
+    wake: &[String],
 ) -> Result<Message, ChannelError> {
     let text = std::str::from_utf8(text)
         .map_err(|_| ChannelError::Input("message is not valid UTF-8 text.".into()))?;
@@ -896,6 +939,7 @@ fn say_as_at(
         text: text.into(),
         by: by.into(),
         display: project_name,
+        wake: Some(wake.to_vec()),
     };
     let mut line = serde_json::to_vec(&serde_json::json!({
         "n": seq,
@@ -903,6 +947,7 @@ fn say_as_at(
         "by": by,
         "project": message.project,
         "text": message.text,
+        "wake": wake,
     }))
     .unwrap();
     line.push(b'\n');
@@ -927,17 +972,18 @@ pub(super) fn say_as(
     root: &Path,
     text: &[u8],
     by: &str,
+    wake: &[String],
 ) -> Result<Message, ChannelError> {
-    say_as_at(&session_state::state_root(), dir, root, text, by)
+    say_as_at(&session_state::state_root(), dir, root, text, by, wake)
 }
 
-pub(crate) fn has_unread(dir: &[u8], root: &Path) -> bool {
+pub(crate) fn has_wake(dir: &[u8], root: &Path) -> bool {
     let state_root = session_state::state_root();
     let Ok((writer, _)) = writer_id_at(&state_root, root) else {
         return true;
     };
     let (snapshot, _, own_state) = read_snapshot(&state_root, dir, &writer, true);
-    !snapshot.messages.is_empty() || snapshot.older > 0 || (own_state.exists && !own_state.valid)
+    snapshot.wake || (own_state.exists && !own_state.valid)
 }
 
 fn lock_read_at(state_root: &Path, root: &Path) -> Result<ReadLock, ChannelError> {
@@ -1073,7 +1119,7 @@ pub(super) fn wait_unread(
     loop {
         let lock = lock_read_at(&state_root, root)?;
         let (result, warnings) = run_read_at(&state_root, &lock, dir, root, |snapshot| {
-            if snapshot.messages.is_empty() && snapshot.older == 0 {
+            if !snapshot.wake {
                 Ok((false, false))
             } else {
                 emit(&snapshot.messages, snapshot.older)?;
@@ -1133,18 +1179,164 @@ fn touch_seen(dir: &[u8], root: &Path) -> Result<(), ChannelError> {
     touch_seen_at(&session_state::state_root(), dir, root)
 }
 
-pub(crate) type SayRecipients = (Vec<String>, Vec<(String, String)>);
+pub(crate) struct Sent {
+    pub signature: String,
+    pub woken: Vec<String>,
+    pub later: Vec<(String, String)>,
+}
 
-pub(crate) fn say_recipients(dir: &[u8], root: &Path) -> Result<SayRecipients, ChannelError> {
+fn named_ids(names: &[(String, String)], spec: &str) -> Vec<Vec<String>> {
+    if spec.is_empty() {
+        return vec![Vec::new()];
+    }
+    let mut found = Vec::new();
+    for (id, name) in names {
+        let Some(rest) = spec.strip_prefix(name.as_str()) else {
+            continue;
+        };
+        let rest = if rest.is_empty() {
+            rest
+        } else if let Some(rest) = rest.strip_prefix(',') {
+            if rest.is_empty() {
+                continue;
+            }
+            rest
+        } else {
+            continue;
+        };
+        for mut tail in named_ids(names, rest) {
+            tail.push(id.clone());
+            tail.sort();
+            tail.dedup();
+            if !found.contains(&tail) {
+                found.push(tail);
+            }
+        }
+    }
+    found
+}
+
+pub(crate) fn resolve_wake(
+    dir: &[u8],
+    root: &Path,
+    spec: &str,
+) -> Result<Vec<String>, ChannelError> {
+    if spec == ALL {
+        return Ok(vec![ALL.to_string()]);
+    }
     let state_root = session_state::state_root();
     let (own, _) = writer_id_at(&state_root, root)?;
     let (snapshot, _, _) = read_snapshot(&state_root, dir, &own, false);
-    Ok((snapshot.listening, snapshot.next_start))
+    let mut found = named_ids(&snapshot.names, spec);
+    if found.len() == 1 && !found[0].is_empty() {
+        return Ok(found.remove(0));
+    }
+    let shown = snapshot
+        .names
+        .iter()
+        .map(|(_, name)| name.as_str())
+        .chain(std::iter::once(ALL))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let what = if found.len() > 1 {
+        "unclear"
+    } else {
+        "unknown"
+    };
+    Err(ChannelError::Input(format!(
+        "{what} name in --wake: {spec}. Names: {shown}."
+    )))
+}
+
+pub(crate) fn say_recipients(
+    dir: &[u8],
+    root: &Path,
+    wake: &[String],
+) -> Result<Sent, ChannelError> {
+    let state_root = session_state::state_root();
+    let (own, _) = writer_id_at(&state_root, root)?;
+    let (snapshot, _, _) = read_snapshot(&state_root, dir, &own, false);
+    let mut woken = Vec::new();
+    let mut later = Vec::new();
+    let mut signature = String::new();
+    for (id, name) in &snapshot.names {
+        if *id == own {
+            signature = name.clone();
+            continue;
+        }
+        let named = wake.iter().any(|item| item == ALL || item == id);
+        if named && snapshot.listening.contains(name) {
+            woken.push(name.clone());
+        } else {
+            let seen = snapshot
+                .next_start
+                .iter()
+                .find(|(other, _)| other == name)
+                .map_or("listens now", |(_, seen)| seen.as_str());
+            later.push((name.clone(), seen.to_string()));
+        }
+    }
+    Ok(Sent {
+        signature,
+        woken,
+        later,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_names_may_hold_commas_and_unclear_lists_are_not_one_answer() {
+        let names = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+            rows.iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect()
+        };
+        let known = names(&[("1", "a"), ("2", "b,c"), ("3", "b"), ("4", "c")]);
+        assert_eq!(named_ids(&known, "a"), vec![vec!["1".to_string()]]);
+        assert_eq!(named_ids(&known, "b,c").len(), 2);
+        assert!(named_ids(&known, "d").is_empty());
+        assert!(named_ids(&known, "a,").is_empty());
+        let plain = names(&[("1", "a"), ("2", "b,c")]);
+        assert_eq!(
+            named_ids(&plain, "b,c,a"),
+            vec![vec!["1".to_string(), "2".to_string()]]
+        );
+    }
+
+    #[test]
+    fn a_message_without_wake_wakes_everyone_and_all_wakes_everyone() {
+        let mut message = Message {
+            seq: 1,
+            sender: "s".into(),
+            project: "p".into(),
+            time: "t".into(),
+            text: "x".into(),
+            by: "project".into(),
+            display: "p".into(),
+            wake: None,
+        };
+        assert!(message.wakes("r"));
+        message.wake = Some(Vec::new());
+        assert!(!message.wakes("r"));
+        message.wake = Some(vec!["r".into()]);
+        assert!(message.wakes("r") && !message.wakes("q"));
+        message.wake = Some(vec![ALL.into()]);
+        assert!(message.wakes("q"));
+    }
+
+    #[test]
+    fn a_project_named_all_is_shown_with_its_machine() {
+        let state = |project: &str| StateData {
+            project: Some(project.to_string()),
+            machine: Some("m".to_string()),
+            ..read_state(Path::new("/nonexistent-state"))
+        };
+        let shown = display_names(&[("m.1".to_string(), state("all"))]);
+        assert_eq!(shown["m.1"], "all (m)");
+    }
 
     #[test]
     fn valid_writer_ids_and_display_names_handle_collisions_and_bad_state() {
@@ -1284,7 +1476,7 @@ mod tests {
             vec!["foreign", "own-person"]
         );
         assert_eq!(snap.messages[0].display, "two");
-        assert_eq!(snap.messages[1].display, "person");
+        assert_eq!(snap.messages[1].display, "person, one");
         assert_eq!(snap.warnings.len(), 1);
         assert!(snap.warnings[0].contains("line 2"), "{:?}", snap.warnings);
         assert_eq!(next_read.get(w2).copied(), Some(1));
@@ -1403,8 +1595,8 @@ mod tests {
         drop(llock);
         assert!(!listening_now_at(&state_root, &writer_a));
 
-        let m1 = say_as_at(&state_root, &dir_bytes, &proj_b, b"one", "project").unwrap();
-        let m2 = say_as_at(&state_root, &dir_bytes, &proj_b, b"two", "project").unwrap();
+        let m1 = say_as_at(&state_root, &dir_bytes, &proj_b, b"one", "project", &[]).unwrap();
+        let m2 = say_as_at(&state_root, &dir_bytes, &proj_b, b"two", "project", &[]).unwrap();
         assert_eq!(m1.seq, 1);
         assert_eq!(m2.seq, 2);
 
@@ -1432,7 +1624,7 @@ mod tests {
         assert_eq!(state_a_val["first_read"], serde_json::json!(true));
 
         fs::write(&state_a_path, b"{broken").unwrap();
-        assert!(say_as_at(&state_root, &dir_bytes, &proj_a, b"nope", "project").is_err());
+        assert!(say_as_at(&state_root, &dir_bytes, &proj_a, b"nope", "project", &[]).is_err());
         assert_eq!(fs::read(&state_a_path).unwrap(), b"{broken");
         let _ = fs::remove_dir_all(&base);
     }
@@ -1514,7 +1706,8 @@ mod tests {
         let (jsonl_path, state_path) = files(&dir_bytes, &writer);
 
         fs::write(&state_path, b"{broken").unwrap();
-        let state_err = say_as_at(&state_root, &dir_bytes, &proj, b"hi", "project").unwrap_err();
+        let state_err =
+            say_as_at(&state_root, &dir_bytes, &proj, b"hi", "project", &[]).unwrap_err();
         assert_eq!(
             state_err.message(),
             format!(
@@ -1525,7 +1718,8 @@ mod tests {
         fs::remove_file(&state_path).unwrap();
 
         fs::write(&jsonl_path, b"{broken\n").unwrap();
-        let jsonl_err = say_as_at(&state_root, &dir_bytes, &proj, b"hi", "project").unwrap_err();
+        let jsonl_err =
+            say_as_at(&state_root, &dir_bytes, &proj, b"hi", "project", &[]).unwrap_err();
         let msg = jsonl_err.message();
         assert!(
             msg.starts_with(&format!(

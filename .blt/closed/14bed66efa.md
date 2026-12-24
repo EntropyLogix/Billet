@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-22T20:25:50Z"
-updated_at: "2026-12-23T22:58:13Z"
+updated_at: "2026-12-24T03:31:18Z"
 closed_at: "2026-12-22T22:24:31Z"
 release: "1.5.7"
 claim_id: null
@@ -38,4 +38,5 @@ Done when: tests cover no chapter, two chapters and a closed chapter (not listed
 ## Notes
 
 - 2026-12-22 22:24:31 UTC closer: code commits: 56e169c203b51ee4d90616a48d2c87de3a94c5d5 8da004800327485ec4a045bfc84ed4d11353064f
+- 2026-12-24 03:31:18 UTC archivist: archive: summary written
 

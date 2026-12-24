@@ -238,6 +238,7 @@ pub(crate) fn print_peeked_in_run(
         Some(Some(moved)) => return Ok(moved),
         Some(None) => {}
     }
+    pause_at_gate("BLT_LOOP_TEST_WAIT_WRITE_GATE");
     write_cruise_end_output(output)?;
     let done = in_run(paths, run_id, None, || {
         let _events_guard = open_file_guard(&paths.events_guard)?;
@@ -1900,9 +1901,11 @@ fn cruise_end_locked(
     })
 }
 
-pub(crate) fn lock_cruise_end_for_replace(paths: &CruisePaths) -> io::Result<File> {
+pub(crate) fn lock_cruise_end_for_replace(paths: &CruisePaths) -> io::Result<(File, File)> {
     pause_before_end_lock();
-    lock_cruise_end(paths)
+    let read_guard = open_file_guard(&paths.read_guard)?;
+    let end_guard = lock_cruise_end(paths)?;
+    Ok((read_guard, end_guard))
 }
 
 pub(crate) fn cruise_end_with_lock(

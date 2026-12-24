@@ -88056,6 +88056,65 @@ fn limit_line(id: &str, agent: &str) -> String {
 
 #[cfg(unix)]
 #[test]
+fn loop_cruise_wait_prints_each_step_once_when_a_new_run_starts_as_it_writes() {
+    let (s, id) = held_run("cruise-wait-new-run");
+    let next = s.add("Wait new run");
+    cruise_prepare(&s, &next);
+    let step = format!("Step: dev {id}, agent claude, round 01, handoff written\n");
+    let limit = limit_line(&id, "claude");
+    append_cruise_event(&s, &step);
+    append_cruise_event(&s, &limit);
+    let wait_gate = s.root.join("wait-write-gate");
+    fs::create_dir_all(&wait_gate).unwrap();
+    let wait_gate_text = wait_gate.to_str().unwrap().to_string();
+    let wait = spawn_wait(
+        &s,
+        &["navigate", "cruise", "--wait", "--wake", "off"],
+        &[("BLT_LOOP_TEST_WAIT_WRITE_GATE", wait_gate_text.as_str())],
+    );
+    wait_until("wait before it writes its return", || {
+        wait_gate.join("ready").is_file()
+    });
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    let end_gate = s.root.join("replace-end-gate");
+    fs::create_dir_all(&end_gate).unwrap();
+    let end_gate_text = end_gate.to_str().unwrap().to_string();
+    let new_start = spawn_wait(
+        &s,
+        &["navigate", "cruise", &next],
+        &[
+            ("BLT_LOOP_INTERNAL", "1"),
+            ("BLT_LOOP_WAIT", "0"),
+            ("BLT_LOOP_TEST_END_GATE", end_gate_text.as_str()),
+        ],
+    );
+    wait_until("new start before the run lock", || {
+        end_gate.join("ready").is_file()
+    });
+    fs::write(end_gate.join("open"), b"1\n").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    fs::write(wait_gate.join("open"), b"1\n").unwrap();
+    let wait_text = finish_wait(wait, Duration::from_secs(20));
+    let new_text = finish_wait(new_start, Duration::from_secs(20));
+    let all = format!("{wait_text}{new_text}");
+    assert!(
+        wait_text.starts_with("Reason: usage limit\n"),
+        "{wait_text}"
+    );
+    assert_eq!(all.matches(&step).count(), 1, "{all}");
+    assert_eq!(all.matches(&limit).count(), 1, "{all}");
+    assert_eq!(all.matches("Run ended: ").count(), 1, "{all}");
+    assert!(
+        new_text.contains(&format!("Added:   {next}\n")),
+        "{new_text}"
+    );
+    cruise_stop_or_ended(&s);
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_cruise_wait_union_of_two_waiters_across_a_reason_and_a_wake_prints_every_step_once() {
     let (s, id) = held_run("cruise-wait-union");
     let env = [WAKE_TEST_ENV, ("BLT_LOOP_TEST_WAKE_SECONDS", "5")];

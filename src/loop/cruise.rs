@@ -2761,7 +2761,7 @@ fn attempt(
         locks.push(engine::IssueLock::new(&SessionState::new(issue))?);
     }
     let default_table_path = paths.dir.join("default.table");
-    let end_guard = engine::lock_cruise_end_for_replace(paths)?;
+    let (read_guard, end_guard) = engine::lock_cruise_end_for_replace(paths)?;
     let precheck = engine::with_queue_lock(paths, || {
         new_start_check(paths, &to_add, paths.end.is_file())
     })??;
@@ -2866,6 +2866,7 @@ fn attempt(
     };
     session_state::drop_aside(&moved);
     drop(old_end);
+    drop(read_guard);
     drop(locks);
     if end_replaced {
         if let Some(id) = new_stop
@@ -3171,6 +3172,22 @@ mod tests {
     fn wake_minutes_are_read_as_minutes_without_the_test_override() {
         assert_eq!(wake_duration(2), Duration::from_secs(120));
         assert_eq!(wake_duration(50), Duration::from_secs(3000));
+    }
+
+    #[test]
+    fn wait_mode_uses_the_given_wake_minutes() {
+        let options = Options {
+            ids: Vec::new(),
+            profile: None,
+            roles: Vec::new(),
+            parallel: None,
+            rounds: None,
+            allow_peak: false,
+            wait: true,
+            wake: Some(Wake::Minutes(7)),
+        };
+        let mode = wait_mode(&options, b"blt-loop").unwrap();
+        assert_eq!(mode.after, Some(Duration::from_secs(420)));
     }
 
     #[test]

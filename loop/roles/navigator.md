@@ -238,8 +238,14 @@ time, with a default for each:
 - When your agent can run a command in the background, start
   `{{LOOP}} navigate cruise --wait` there and do not poll. It returns only
   for a reason: a stop, a closed issue, the end of the run, a usage limit,
-  a wait for a reset or for the end of peak hours, or a message. Its first
-  line says which. Other steps are printed at the next return. Set
+  a wait for a reset or for the end of peak hours, a wait for an agent with
+  no running session or whose sessions cannot be counted, or a message. Its
+  first line says which. A wait for a busy agent stays quiet. The role
+  stays waiting; this reason alone makes no stop. Check the issue and the
+  agent session limit, then stop the issue if it cannot move. This reason
+  comes once for one waiting time of a role and agent, and again only when
+  the role stops waiting and waits anew, or its agent changes. Other steps
+  are printed at the next return. Set
   `--wake MINUTES` below the cache time of your model (default 50, `off`
   never wakes). On a wake line, start the same wait again. A wake names
   each stop that waits for your answer. If every issue waits for an

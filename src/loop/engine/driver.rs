@@ -584,6 +584,7 @@ impl Driver {
         }
         engine::clear_stop(&state);
         engine::progress_clear_prefix(&state, "waiting-agent-")?;
+        engine::progress_clear_prefix(&state, engine::TOLD_AGENT_WAIT_PREFIX)?;
         engine::progress_set(&state, "answered", "1")?;
         let _ = close_lock::release_run(&issue.root, &issue.id);
         self.reload_issue(idx)
@@ -843,6 +844,7 @@ impl Driver {
         engine::clear_answer(&state);
         engine::clear_stop(&state);
         engine::progress_clear_prefix(&state, "waiting-agent-")?;
+        engine::progress_clear_prefix(&state, engine::TOLD_AGENT_WAIT_PREFIX)?;
         if answer.answer != "stop" {
             engine::progress_set(&state, "answered", "1")?;
         }
@@ -1797,6 +1799,7 @@ impl Driver {
     ) -> io::Result<()> {
         let mut stored = stop.clone();
         engine::progress_clear_prefix(state, "waiting-agent-")?;
+        engine::progress_clear_prefix(state, engine::TOLD_AGENT_WAIT_PREFIX)?;
         engine::write_stop(state, &mut stored)?;
         engine::progress_set(state, "answered", "0")?;
         self.append_stop_block(state, events, &issue.id, &stored)?;
@@ -1930,6 +1933,9 @@ impl Driver {
     ) -> io::Result<()> {
         let waiting_key = format!("waiting-agent-{role_key}-{round}");
         if engine::progress_get(state, &waiting_key).as_deref() != Some(agent) {
+            if let Some(told_key) = engine::told_agent_wait_key(&waiting_key) {
+                engine::clear_progress_value(state, &told_key)?;
+            }
             let line = step_text(
                 engine::role_label(role_key),
                 &issue.id,
@@ -1956,6 +1962,9 @@ impl Driver {
     ) -> io::Result<RolePick> {
         let waiting_key = format!("waiting-agent-{role_key}-{round}");
         engine::progress_set(state, &waiting_key, "")?;
+        if let Some(told_key) = engine::told_agent_wait_key(&waiting_key) {
+            engine::clear_progress_value(state, &told_key)?;
+        }
         let time = billet::clock::stamp_minute_from_unix(until);
         let marker = format!("{role_key}|{round}|{}|{time}", setting.agent);
         if !engine::peak_wait_has(state, &marker) {
@@ -2357,6 +2366,9 @@ impl Driver {
             };
             engine::progress_set(&fresh_state, &in_run_key, "1")?;
             engine::progress_set(&fresh_state, &waiting_key, "")?;
+            if let Some(told_key) = engine::told_agent_wait_key(&waiting_key) {
+                engine::clear_progress_value(&fresh_state, &told_key)?;
+            }
             engine::peak_wait_clear_role(&fresh_state, role_key)?;
             self.issues[idx].issue = fresh.clone();
             let line = format!(

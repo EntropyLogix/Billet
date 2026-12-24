@@ -84,17 +84,36 @@ fn dir_has_files(dir: &Path) -> bool {
     }
 }
 
-fn active_agent_sessions(state: &SessionState, agent: &str) -> Option<usize> {
-    let project = state.dir.parent()?;
+struct AgentScan {
+    count: usize,
+    matching: usize,
+    unknown: bool,
+    failed: bool,
+}
+
+fn scan_agent_sessions(state: &SessionState, agent: &str) -> AgentScan {
+    let mut scan = AgentScan {
+        count: 0,
+        matching: 0,
+        unknown: false,
+        failed: false,
+    };
+    let Some(project) = state.dir.parent() else {
+        scan.failed = true;
+        return scan;
+    };
     let issues = match fs::read_dir(project) {
         Ok(issues) => issues,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(0),
-        Err(_) => return None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return scan,
+        Err(_) => {
+            scan.failed = true;
+            return scan;
+        }
     };
-    let mut count = 0;
     for issue in issues {
         let Ok(issue) = issue else {
-            return None;
+            scan.failed = true;
+            continue;
         };
         if issue.file_name() == std::ffi::OsStr::new("navigator") {
             continue;
@@ -102,21 +121,31 @@ fn active_agent_sessions(state: &SessionState, agent: &str) -> Option<usize> {
         match issue.file_type() {
             Ok(kind) if kind.is_dir() => {}
             Ok(_) => continue,
-            Err(_) => return None,
+            Err(_) => {
+                scan.failed = true;
+                continue;
+            }
         }
         let sessions = match fs::read_dir(issue.path().join("sessions")) {
             Ok(sessions) => sessions,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return None,
+            Err(_) => {
+                scan.failed = true;
+                continue;
+            }
         };
         for session in sessions {
             let Ok(session) = session else {
-                return None;
+                scan.failed = true;
+                continue;
             };
             match session.file_type() {
                 Ok(kind) if kind.is_dir() => {}
                 Ok(_) => continue,
-                Err(_) => return None,
+                Err(_) => {
+                    scan.failed = true;
+                    continue;
+                }
             }
             let dir = session.path();
             if !session_active(&dir) {
@@ -125,16 +154,45 @@ fn active_agent_sessions(state: &SessionState, agent: &str) -> Option<usize> {
             match session_agent(&dir) {
                 Some(Some(found)) => {
                     if found == agent {
-                        count += 1;
+                        scan.count += 1;
+                        scan.matching += 1;
                     }
                 }
-                Some(None) => count += 1,
-                None if dir.join("pid").exists() || dir_has_files(&dir) => count += 1,
+                Some(None) => {
+                    scan.count += 1;
+                    scan.unknown = true;
+                }
+                None if dir.join("pid").exists() || dir_has_files(&dir) => {
+                    scan.count += 1;
+                    scan.unknown = true;
+                }
                 None => {}
             }
         }
     }
-    Some(count)
+    scan
+}
+
+fn active_agent_sessions(state: &SessionState, agent: &str) -> Option<usize> {
+    let scan = scan_agent_sessions(state, agent);
+    (!scan.failed).then_some(scan.count)
+}
+
+pub(crate) enum AgentSessions {
+    Running,
+    NoRunning,
+    Uncountable,
+}
+
+pub(crate) fn agent_sessions(state: &SessionState, agent: &str) -> AgentSessions {
+    let scan = scan_agent_sessions(state, agent);
+    if scan.matching > 0 {
+        AgentSessions::Running
+    } else if scan.failed || scan.unknown {
+        AgentSessions::Uncountable
+    } else {
+        AgentSessions::NoRunning
+    }
 }
 
 pub(crate) fn agent_has_room(state: &SessionState, limits: &SessionLimits, agent: &str) -> bool {
@@ -1344,8 +1402,8 @@ pub(crate) fn waiting_questions(root: &Path) -> Vec<Waiting> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Issue, SessionLimits, SessionState, StartBlock, active_agent_sessions, agent_has_room,
-        pid_running, root_hash, session_failed_start,
+        AgentSessions, Issue, SessionLimits, SessionState, StartBlock, active_agent_sessions,
+        agent_has_room, agent_sessions, pid_running, root_hash, session_failed_start,
     };
     use crate::issue::TestDir;
     use std::fs;
@@ -1424,6 +1482,10 @@ mod tests {
         assert_eq!(active_agent_sessions(&state, "claude"), Some(1));
         assert!(!agent_has_room(&state, &one, "claude"));
         assert!(agent_has_room(&state, &two, "claude"));
+        assert!(matches!(
+            agent_sessions(&state, "claude"),
+            AgentSessions::Running
+        ));
     }
 
     #[test]
@@ -1436,6 +1498,46 @@ mod tests {
         let limits = SessionLimits::parse(r#"{"claude": 1}"#);
         assert_eq!(active_agent_sessions(&state, "claude"), None);
         assert!(!agent_has_room(&state, &limits, "claude"));
+        assert!(matches!(
+            agent_sessions(&state, "claude"),
+            AgentSessions::Uncountable
+        ));
+    }
+
+    #[test]
+    fn agent_sessions_distinguishes_running_other_and_none() {
+        let sand = TestDir::new("agent-sessions-state");
+        let (state, project) = navigator_state(&sand);
+        assert!(matches!(
+            agent_sessions(&state, "claude"),
+            AgentSessions::NoRunning
+        ));
+        let session = project.join("012345678b/sessions/01");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("info"), "agent=codex\n").unwrap();
+        fs::write(session.join("pid"), std::process::id().to_string()).unwrap();
+        assert!(matches!(
+            agent_sessions(&state, "claude"),
+            AgentSessions::NoRunning
+        ));
+        assert!(matches!(
+            agent_sessions(&state, "codex"),
+            AgentSessions::Running
+        ));
+    }
+
+    #[test]
+    fn agent_sessions_marks_unknown_agent_sessions_uncountable() {
+        let sand = TestDir::new("agent-sessions-unknown");
+        let (state, project) = navigator_state(&sand);
+        let session = project.join("012345678b/sessions/01");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("info"), "role=dev\n").unwrap();
+        fs::write(session.join("pid"), std::process::id().to_string()).unwrap();
+        assert!(matches!(
+            agent_sessions(&state, "claude"),
+            AgentSessions::Uncountable
+        ));
     }
 
     #[cfg(unix)]

@@ -87406,6 +87406,293 @@ fn loop_cruise_wait_returns_for_a_usage_limit() {
 
 #[cfg(unix)]
 #[test]
+fn loop_cruise_wait_returns_when_waiting_agent_sessions_cannot_be_counted() {
+    let (s, id) = wait_setup("cruise-wait-agent-uncounted", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let broken = state_root_of(&s).join("deadbeef00");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("sessions"), "not a directory\n").unwrap();
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--wait"],
+        &[("BLT_LOOP_TEST_WAKE_SECONDS", "2")],
+    );
+    assert!(
+        out.starts_with("Reason: cannot count the sessions of agent claude\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {id}  waits for agent claude\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, waits for agent claude\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Reason: wake"), "{out}");
+    assert!(!out.contains("Stop: "), "{out}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_when_waiting_agent_has_no_running_session() {
+    let (s, id) = wait_setup("cruise-wait-agent-none", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(state.join("engine"), "waiting-agent-dev-01=claude\n").unwrap();
+    let out = s.ok(
+        &["navigate", "cruise", "--wait"],
+        &[
+            ("BLT_LOOP_INTERNAL", "1"),
+            ("BLT_LOOP_TEST_WAKE_SECONDS", "2"),
+        ],
+    );
+    assert!(
+        out.starts_with("Reason: no running session of agent claude\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {id}  waits for agent claude\n")),
+        "{out}"
+    );
+    assert!(!out.contains("Reason: wake"), "{out}");
+    assert!(!out.contains("Stop: "), "{out}");
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_tells_agent_reason_once_for_one_waiting_time() {
+    let (s, id) = wait_setup("cruise-wait-agent-once", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(state.join("engine"), "waiting-agent-dev-01=claude\n").unwrap();
+    let wait = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_TEST_WAKE_SECONDS", "2"),
+    ];
+    let first = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        first.starts_with("Reason: no running session of agent claude\n"),
+        "{first}"
+    );
+    let second = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(second.starts_with("Reason: wake"), "{second}");
+    assert!(!second.contains("no running session of agent"), "{second}");
+    assert!(!second.contains("Stop: "), "{second}");
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_tells_agent_reason_again_after_wait_restarts() {
+    let (s, id) = wait_setup("cruise-wait-agent-restart", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(state.join("engine"), "waiting-agent-dev-01=claude\n").unwrap();
+    let wait = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_TEST_WAKE_SECONDS", "2"),
+    ];
+    let first = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        first.starts_with("Reason: no running session of agent claude\n"),
+        "{first}"
+    );
+    let engine = fs::read_to_string(state.join("engine")).unwrap();
+    let stopped = engine.replace("waiting-agent-dev-01=claude\n", "waiting-agent-dev-01=\n");
+    assert_ne!(stopped, engine);
+    fs::write(state.join("engine"), stopped).unwrap();
+    let quiet = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(quiet.starts_with("Reason: wake"), "{quiet}");
+    assert!(!quiet.contains("no running session of agent"), "{quiet}");
+    let engine = fs::read_to_string(state.join("engine")).unwrap();
+    let restarted = engine.replace("waiting-agent-dev-01=\n", "waiting-agent-dev-01=claude\n");
+    assert_ne!(restarted, engine);
+    fs::write(state.join("engine"), restarted).unwrap();
+    let again = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        again.starts_with("Reason: no running session of agent claude\n"),
+        "{again}"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_tells_agent_reason_again_after_agent_changes() {
+    let (s, id) = wait_setup("cruise-wait-agent-changed", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1, "codex": 1});
+    });
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(state.join("engine"), "waiting-agent-dev-01=claude\n").unwrap();
+    let wait = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_TEST_WAKE_SECONDS", "2"),
+    ];
+    let first = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        first.starts_with("Reason: no running session of agent claude\n"),
+        "{first}"
+    );
+    let engine = fs::read_to_string(state.join("engine")).unwrap();
+    let changed = engine.replace(
+        "waiting-agent-dev-01=claude\n",
+        "waiting-agent-dev-01=codex\n",
+    );
+    assert_ne!(changed, engine);
+    fs::write(state.join("engine"), changed).unwrap();
+    let out = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        out.starts_with("Reason: no running session of agent codex\n"),
+        "{out}"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_tells_agent_reason_for_each_waiting_role() {
+    let (s, id) = wait_setup("cruise-wait-agent-roles", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(
+        state.join("engine"),
+        "waiting-agent-dev-01=claude\nwaiting-agent-lead-01=claude\n",
+    )
+    .unwrap();
+    let wait = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_TEST_WAKE_SECONDS", "2"),
+    ];
+    let first = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        first.starts_with("Reason: no running session of agent claude\n"),
+        "{first}"
+    );
+    let engine = fs::read_to_string(state.join("engine")).unwrap();
+    let stopped = engine.replace("waiting-agent-dev-01=claude\n", "waiting-agent-dev-01=\n");
+    assert_ne!(stopped, engine);
+    fs::write(state.join("engine"), stopped).unwrap();
+    let quiet = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(quiet.starts_with("Reason: wake"), "{quiet}");
+    let engine = fs::read_to_string(state.join("engine")).unwrap();
+    let restarted = engine.replace("waiting-agent-dev-01=\n", "waiting-agent-dev-01=claude\n");
+    assert_ne!(restarted, engine);
+    fs::write(state.join("engine"), restarted).unwrap();
+    let again = s.ok(&["navigate", "cruise", "--wait"], &wait);
+    assert!(
+        again.starts_with("Reason: no running session of agent claude\n"),
+        "{again}"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_stays_quiet_for_a_busy_agent() {
+    let (s, id) = wait_setup("cruise-wait-agent-busy", ONE_DEV);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let second = s.add("Busy second");
+    cruise_prepare(&s, &second);
+    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    let started = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &id, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:30")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, started\n"
+            )) && out.contains(&wait_line)
+        },
+    );
+    assert!(
+        started.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{started}"
+    );
+    assert!(started.contains(&wait_line), "{started}");
+    let woke = s.ok(
+        &["navigate", "cruise", "--wait", "--wake", "7"],
+        &[WAKE_TEST_ENV],
+    );
+    assert!(woke.starts_with("Reason: wake"), "{woke}");
+    assert!(!woke.contains("no running session of agent"), "{woke}");
+    assert!(
+        !woke.contains("cannot count the sessions of agent"),
+        "{woke}"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_stays_quiet_when_waiting_agent_has_no_session_limit() {
+    let (s, id) = wait_setup("cruise-wait-agent-no-limit", ONE_DEV);
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(state.join("engine"), "waiting-agent-dev-01=claude\n").unwrap();
+    let out = s.ok(
+        &["navigate", "cruise", "--wait"],
+        &[
+            ("BLT_LOOP_INTERNAL", "1"),
+            ("BLT_LOOP_TEST_WAKE_SECONDS", "2"),
+        ],
+    );
+    assert!(out.starts_with("Reason: wake"), "{out}");
+    assert!(!out.contains("no running session of agent"), "{out}");
+    assert!(!out.contains("cannot count the sessions of agent"), "{out}");
+    assert!(!out.contains("Stop: "), "{out}");
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_cruise_wait_returns_when_a_role_waits_for_the_end_of_peak_hours() {
     let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
     let s = cruise_setup("cruise-wait-peak", &["claude"], dev);

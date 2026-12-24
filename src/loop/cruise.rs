@@ -8,7 +8,7 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...]";
@@ -393,30 +393,153 @@ fn has_reset_wait_line(events: &[u8]) -> bool {
         .any(|line| line.starts_with(b"Step: ") && engine::bytes_contain(line, b", waits until "))
 }
 
+fn issue_has_running(state: &SessionState) -> bool {
+    state
+        .session_dirs()
+        .iter()
+        .any(|dir| !engine::session_is_foreign(state, dir) && state.session_running(dir))
+}
+
+struct AgentWaitReason {
+    dir: PathBuf,
+    told_key: String,
+    agent: String,
+    message: String,
+}
+
+fn issue_state_at(dir: &Path) -> SessionState {
+    SessionState {
+        run_file: dir.join("run"),
+        roles_file: dir.join("roles"),
+        dir: dir.to_path_buf(),
+    }
+}
+
+fn prune_told_agent_waits(
+    state: &SessionState,
+    waiting: &[(String, String)],
+    told: &[(String, String)],
+) {
+    for (told_key, agent) in told {
+        let Some(suffix) = told_key.strip_prefix(engine::TOLD_AGENT_WAIT_PREFIX) else {
+            continue;
+        };
+        let waiting_key = format!("waiting-agent-{suffix}");
+        let current = waiting
+            .iter()
+            .find(|(key, _)| key == &waiting_key)
+            .map(|(_, value)| value.as_str());
+        if current != Some(agent.as_str()) {
+            let _ = engine::progress_set(state, told_key, "");
+        }
+    }
+}
+
+fn agent_wait_reasons(paths: &engine::CruisePaths, run_id: Option<&str>) -> Vec<AgentWaitReason> {
+    let mut reasons = Vec::new();
+    let Some(project) = paths.dir.parent() else {
+        return reasons;
+    };
+    let Ok(entries) = fs::read_dir(project) else {
+        return reasons;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let dir = entry.path();
+        if !dir.join("run").is_file() {
+            continue;
+        }
+        let state = issue_state_at(&dir);
+        let same_run = match run_id {
+            Some(want) => state.run_value("run-id").as_deref() == Some(want),
+            None => state.run_kind() == "cruise" && state.run_state() == "running",
+        };
+        if !same_run {
+            continue;
+        }
+        let waiting = engine::progress_prefix(&state, "waiting-agent-");
+        let told = engine::progress_prefix(&state, engine::TOLD_AGENT_WAIT_PREFIX);
+        prune_told_agent_waits(&state, &waiting, &told);
+        if issue_has_running(&state) {
+            continue;
+        }
+        let limits = state.session_limits();
+        for (waiting_key, agent) in waiting {
+            if agent.is_empty() || limits.limit(&agent).is_none() {
+                continue;
+            }
+            let Some(told_key) = engine::told_agent_wait_key(&waiting_key) else {
+                continue;
+            };
+            if told
+                .iter()
+                .any(|(key, value)| key == &told_key && value == &agent)
+            {
+                continue;
+            }
+            let message = match session_state::agent_sessions(&state, &agent) {
+                session_state::AgentSessions::Running => continue,
+                session_state::AgentSessions::NoRunning => {
+                    format!("no running session of agent {agent}")
+                }
+                session_state::AgentSessions::Uncountable => {
+                    format!("cannot count the sessions of agent {agent}")
+                }
+            };
+            reasons.push(AgentWaitReason {
+                dir: state.dir.clone(),
+                told_key,
+                agent,
+                message,
+            });
+        }
+    }
+    reasons
+}
+
+fn mark_agent_wait_reasons_told(reasons: &[AgentWaitReason]) -> io::Result<()> {
+    for reason in reasons {
+        let state = issue_state_at(&reason.dir);
+        engine::progress_set(&state, &reason.told_key, &reason.agent)?;
+    }
+    Ok(())
+}
+
 fn return_reasons(
     events: &[u8],
     has_msg: bool,
     ended: bool,
     extra_stop: bool,
-) -> Vec<&'static str> {
+    agent_reasons: &[AgentWaitReason],
+) -> Vec<String> {
     let mut reasons = Vec::new();
     if extra_stop || has_stop_line(events) {
-        reasons.push("stop");
+        reasons.push("stop".to_string());
     }
     if !engine::closed_ids(events).is_empty() {
-        reasons.push("closed");
+        reasons.push("closed".to_string());
     }
     if ended {
-        reasons.push("end");
+        reasons.push("end".to_string());
     }
     if has_usage_limit_line(events) {
-        reasons.push("usage limit");
+        reasons.push("usage limit".to_string());
     }
     if has_reset_wait_line(events) {
-        reasons.push("wait for a reset or peak hours");
+        reasons.push("wait for a reset or peak hours".to_string());
+    }
+    for reason in agent_reasons {
+        if !reasons.contains(&reason.message) {
+            reasons.push(reason.message.clone());
+        }
     }
     if has_msg {
-        reasons.push("message");
+        reasons.push("message".to_string());
     }
     reasons
 }
@@ -668,7 +791,7 @@ fn wait_end_return(
         &shared_dir,
         read_lock.as_ref(),
         &mut |took| {
-            let reasons = return_reasons(&events, took, true, extra_stop);
+            let reasons = return_reasons(&events, took, true, extra_stop, &[]);
             let mut out = format!("Reason: {}\n", reasons.join(", ")).into_bytes();
             out.extend_from_slice(prefix);
             out.extend_from_slice(&events);
@@ -721,6 +844,7 @@ fn wait_return(
         return Ok(None);
     };
     let stops = run_stops(root, blt_dir, &ids)?;
+    let agent_reasons = agent_wait_reasons(paths, run_id);
     let events = &peeked.batch.text;
     let Some((blocks, refs)) = stop_blocks(paths, run_id, None, &stops, events)? else {
         return Ok(None);
@@ -741,7 +865,7 @@ fn wait_return(
         &shared_dir,
         None,
         &mut |took| {
-            let reasons = return_reasons(events, took, false, extra_stop);
+            let reasons = return_reasons(events, took, false, extra_stop, &agent_reasons);
             if reasons.is_empty() {
                 return None;
             }
@@ -752,14 +876,18 @@ fn wait_return(
         },
         &tail,
         &mut |final_out| {
-            engine::print_peeked_in_run(
+            let printed = engine::print_peeked_in_run(
                 paths,
                 run_id,
                 &paths.offset,
                 peeked,
                 &printed_stops,
                 final_out,
-            )
+            )?;
+            if matches!(&printed, engine::Printed::Done(_)) {
+                mark_agent_wait_reasons_told(&agent_reasons)?;
+            }
+            Ok(printed)
         },
     )?;
     crate::navigate::channel::print_warnings(&warnings);
@@ -835,6 +963,12 @@ fn wait_for_reason(
                 continue;
             }
             engine::pause_before_take(&paths.events);
+            due = true;
+        }
+        if !due
+            && (round == 1 || round.is_multiple_of(5))
+            && !agent_wait_reasons(paths, run_id).is_empty()
+        {
             due = true;
         }
         let mut blocked = Vec::new();
@@ -2644,7 +2778,7 @@ fn attempt(
         let mut out = if options.wait {
             format!(
                 "Reason: {}\n",
-                return_reasons(&batch.text, false, true, false).join(", ")
+                return_reasons(&batch.text, false, true, false, &[]).join(", ")
             )
             .into_bytes()
         } else {

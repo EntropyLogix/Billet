@@ -372,6 +372,21 @@ fn progress_path(state: &SessionState) -> PathBuf {
     state.dir.join("engine")
 }
 
+pub(crate) const TOLD_AGENT_WAIT_PREFIX: &str = "told-agent-wait-";
+
+pub(crate) fn told_agent_wait_key(waiting_key: &str) -> Option<String> {
+    waiting_key
+        .strip_prefix("waiting-agent-")
+        .map(|suffix| format!("{TOLD_AGENT_WAIT_PREFIX}{suffix}"))
+}
+
+pub(crate) fn clear_progress_value(state: &SessionState, key: &str) -> io::Result<()> {
+    if progress_get(state, key).is_some_and(|value| !value.is_empty()) {
+        return progress_set(state, key, "");
+    }
+    Ok(())
+}
+
 pub(crate) fn progress_get(state: &SessionState, key: &str) -> Option<String> {
     let bytes = fs::read(progress_path(state)).ok()?;
     let prefix = format!("{key}=");
@@ -784,14 +799,22 @@ fn progress_set_in(bytes: &[u8], key: &str, value: &str) -> Vec<u8> {
 pub(crate) fn cleared_waits(state: &SessionState, all: bool, keys: &[String]) -> (Vec<u8>, bool) {
     let old = fs::read(progress_path(state)).unwrap_or_default();
     if all {
-        let prefixes = vec!["waiting-agent-".to_string()];
+        let prefixes = vec![
+            "waiting-agent-".to_string(),
+            TOLD_AGENT_WAIT_PREFIX.to_string(),
+        ];
         let bytes = progress_remove_prefixes(&old, &prefixes);
         let bytes = progress_set_in(&bytes, "waiting-peak", "");
         return (bytes, true);
     }
     let prefixes: Vec<String> = keys
         .iter()
-        .map(|key| format!("waiting-agent-{key}-"))
+        .flat_map(|key| {
+            [
+                format!("waiting-agent-{key}-"),
+                format!("{TOLD_AGENT_WAIT_PREFIX}{key}-"),
+            ]
+        })
         .collect();
     let mut bytes = progress_remove_prefixes(&old, &prefixes);
     let mut changed = bytes != old;

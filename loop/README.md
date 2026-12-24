@@ -904,12 +904,18 @@ refuses with `--profile and --role need an ID.`
 background process and not poll. It returns only for a reason: a stop, a
 closed issue, the end of the run, a role that changes agent because of a
 usage limit, a role that starts to wait for a reset or for the end of peak
-hours, or a message in the channel. Other steps (a role started, a handoff
-written) do not end the wait; the next return prints them once, in order.
-The first line of each `--wait` return is `Reason: ...` and names the
-reasons, also when the run ended before the wait, when the ID is closed,
-and when another wait took the end. Lines about a start, an add or a
-change come after it; `Next:` is the last line. A wait takes an event only
+hours, a role that waits for an agent with no running session or whose
+sessions cannot be counted, or a message in the channel. A wait for a busy
+agent stays quiet. The role stays waiting; this reason alone makes no stop.
+The reason names the agent: `no running session of agent AGENT` or
+`cannot count the sessions of agent AGENT`. It comes once for one waiting
+time of a role and agent, and again only when the role stops waiting and
+waits anew, or its agent changes. Other steps (a role started, a
+handoff written) do not end the wait; the next return prints them once, in
+order. The first line of each `--wait` return is `Reason: ...` and names
+the reasons, also when the run ended before the wait, when the ID is
+closed, and when another wait took the end. Lines about a start, an add or
+a change come after it; `Next:` is the last line. A wait takes an event only
 when it prints it, so two waits at the same time print each step once, and
 a failed write loses no step and no stop. A message is a reason only for
 the wait that takes it. A wait starts a dead driver again.

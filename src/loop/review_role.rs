@@ -584,6 +584,9 @@ fn header(out: &mut Vec<u8>, role: &str, issue: &Issue, round: &str, kind: &str)
     out.extend_from_slice(b"Root:  ");
     out.extend_from_slice(&path_bytes(&issue.root));
     out.extend_from_slice(b" (paths below are relative to it)\n");
+    out.extend_from_slice(
+        &crate::write_dirs::resolve(&issue.root, None).header(role == "developer"),
+    );
 }
 
 const FIRST_ROUND_KIND: &str = "first round (the first since the issue began or was reopened)";
@@ -699,6 +702,9 @@ pub(crate) fn dev(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(issue) => issue,
         Err(code) => return Ok(code),
     };
+    if let Some(code) = crate::write_dirs::refuse(&issue.root) {
+        return Ok(code);
+    }
     let loop_name = issue::loop_name(self_path);
     match issue.status.as_str() {
         "open" | "claimed" => {}
@@ -1209,6 +1215,9 @@ fn audit_report_body(issue: &Issue, round: &str, rep: &AuditReport<'_>) -> io::R
 }
 
 fn role_lead(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8> {
+    if let Some(code) = crate::write_dirs::refuse(&issue.root) {
+        return Ok(code);
+    }
     if issue.status != "review" {
         let message = match issue.status.as_str() {
             "open" => format!(
@@ -1288,6 +1297,9 @@ fn role_lead(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8
 }
 
 fn role_gate(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8> {
+    if let Some(code) = crate::write_dirs::refuse(&issue.root) {
+        return Ok(code);
+    }
     if issue.status != "review" {
         let message = match issue.status.as_str() {
             "open" => format!(
@@ -1376,6 +1388,9 @@ fn role_extra(
     loop_name: &[u8],
     self_path: &Path,
 ) -> io::Result<u8> {
+    if let Some(code) = crate::write_dirs::refuse(&issue.root) {
+        return Ok(code);
+    }
     if issue.status != "review" {
         return refuse(
             format!(

@@ -34,6 +34,7 @@ mod unix;
 mod usage;
 mod version;
 mod work;
+mod write_dirs;
 
 use std::borrow::Cow;
 use std::env;

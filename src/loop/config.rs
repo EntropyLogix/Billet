@@ -670,6 +670,7 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
                 | "receive"
                 | "navigator_commit"
                 | "stats"
+                | "write"
         ) {
             out.push(format!("unknown key {}", tojson(key)));
         }
@@ -681,6 +682,32 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
             "stats: unknown value {}; use \"on\" or \"off\"",
             stats.tojson()
         ));
+    }
+    if let Some(write) = value.get("write") {
+        match write.fields() {
+            None => out.push("write: not a JSON object".into()),
+            Some(entries) => {
+                for (key, item) in entries {
+                    let label = tojson(key);
+                    let Some(list) = item.arr() else {
+                        out.push(format!("write.{label}: not a list of paths"));
+                        continue;
+                    };
+                    if key.is_empty() || json::cntrl(key) {
+                        out.push(format!("write.{label}: not a project root"));
+                    }
+                    for path in list {
+                        if path
+                            .str()
+                            .is_none_or(|text| text.is_empty() || json::cntrl(text))
+                        {
+                            out.push(format!("write.{label}: not a list of paths"));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
     if let Some(receive) = value.get("receive") {
         match receive.fields() {
@@ -2298,6 +2325,9 @@ fn settings_block(
         parts_line(out, &[b"Invoke: off (the loop file is not valid)"])?;
         parts_line(out, &[b"Signal: off (the loop file is not valid)"])?;
         parts_line(out, &[b"Commit notes: off"])?;
+        for line in crate::write_dirs::resolve(root, None).lines() {
+            parts_line(out, &[line.as_bytes()])?;
+        }
         parts_line(out, &[b"Stats: on"])?;
         if warning {
             parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
@@ -2355,6 +2385,9 @@ fn settings_block(
     match file.navigator_listen_set(&root_bytes) {
         None => parts_line(out, &[b"Listen: start (not set)"])?,
         Some(value) => parts_line(out, &[b"Listen: ", value.as_bytes()])?,
+    }
+    for line in crate::write_dirs::resolve(root, None).lines() {
+        parts_line(out, &[line.as_bytes()])?;
     }
     parts_line(out, &[b"Stats: ", file.stats_value().as_bytes()])?;
     if warning {

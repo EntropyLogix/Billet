@@ -1541,6 +1541,9 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> 
 fn load_close(id: &OsStr, self_path: &Path) -> Result<(Issue, Vec<u8>), u8> {
     let here = issue::working_dir_and_tools()?;
     let issue = issue::load(id, &here)?;
+    if let Some(code) = crate::write_dirs::refuse(&issue.root) {
+        return Err(code);
+    }
     Ok((issue, issue::loop_name(self_path)))
 }
 
@@ -1961,6 +1964,7 @@ fn show(ctx: &mut Close) -> CloseResult<()> {
     out.extend_from_slice(b"Root:  ");
     out.extend_from_slice(&path_bytes(&ctx.issue.root));
     out.extend_from_slice(b" (paths below are relative to it)\n");
+    out.extend_from_slice(&crate::write_dirs::resolve(&ctx.issue.root, None).header(true));
     out.extend_from_slice(b"Worktree: ");
     out.extend_from_slice(&ctx.worktree);
     out.extend_from_slice(b" (branch ");

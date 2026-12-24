@@ -23,6 +23,10 @@ gives the issue, the round, the files to read and the files you may write.
 - **Questions about the loop** (how it works, what is next): show the
   output of `{{LOOP}} flow` and `{{LOOP}} status {{ID}}`; do not answer
   from memory.
+- **Extra directories.** A line `Extra: DIR (read)` names a directory you
+  may read. If you cannot read it, write one line about it in your
+  document and ask for no more access. `Extra: DIR (write)` is for the
+  developer and the closer.
 - **Messages.** Short: the result, then what the person must decide, then
   the path of your document.
 - **Next step.** When your work is done, run `{{LOOP}} status {{ID}}`

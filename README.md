@@ -745,6 +745,9 @@ agent, role or issue from `.blt/stats.jsonl` and the round documents not
 yet in that file. It only reads: it writes no file. The loop file `"stats"`
 setting can turn collection off (see
 [`loop/README.md`](loop/README.md#stats)).
+The `"write"` setting of the person's loop file gives the developer and the
+closer more directories to write to, for example a second repository (see
+[`loop/README.md`](loop/README.md#write-directories)).
 With the `"invoke"` setting of the person's loop file, an agent can also
 start a role when the person asks in words, in the same session or in a new
 one (see [`loop/README.md`](loop/README.md#roles-from-words)).

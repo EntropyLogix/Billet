@@ -273,6 +273,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(run) => run,
         Err(code) => return Ok(code),
     };
+    if let Some(code) = crate::write_dirs::refuse(&run.issue.root) {
+        return Ok(code);
+    }
     if run.issue.status == "closed" {
         let mut next = b"Next: ".to_vec();
         next.extend_from_slice(&status::next_step(&run.issue, &run.loop_name));
@@ -376,6 +379,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     out.extend_from_slice(b"Root:  ");
     out.extend_from_slice(&crate::path_bytes(&run.issue.root));
     out.extend_from_slice(b" (paths below are relative to it)\n");
+    out.extend_from_slice(&crate::write_dirs::resolve(&run.issue.root, None).header(false));
     let counts = format!(
         "contract audits: {} of {}, review rounds: {} of {}",
         run.state().contract_audit_count(&run.issue),

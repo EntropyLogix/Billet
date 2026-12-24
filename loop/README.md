@@ -525,6 +525,38 @@ where the row has a record in the accepted round), findings by priority,
 changes by priority and time. `--json` prints the same rows as one JSON
 object.
 
+### Write directories
+
+A project can have a second repository next to it. The person names it in
+their own loop file (the file above), never in the repository:
+
+```json
+{"write": {"/home/me/project": ["../other-repo", "~/src/tool"]}}
+```
+
+The key is the project root, as in the `navigator` entries. A path is
+absolute, starts with `~/`, or is relative to the root. `write` in
+`.blt/loop.json` or in the `loop` section of `.blt/config.json` is an
+unknown key and gives no access.
+
+- Only the developer and the closer get the directories: `--add-dir` for
+  `claude` and `agy`, and for `codex` `--add-dir` (new) or
+  `sandbox_workspace_write.writable_roots` (resumed). `opencode`, `devin`
+  and `pi` have no option: `session start` prints one `Write dirs:` line.
+- Every role header prints `Extra: DIR (write)` for the developer and the
+  closer, and `Extra: DIR (read)` for the others.
+- Real paths are compared (links resolved). These are refused: a path that
+  does not exist or is not a directory, `/` (a drive root on Windows), the
+  home directory, a parent of home, a parent of the project root, and a
+  directory that starts with `.` in home, with all inside it (`~/.ssh`,
+  `~/.config`, `~/.claude`), and a path with a tab or a newline. A refused entry stops each command that
+  starts or prints a role, and `work`, with a `Next:` line.
+- When an extra directory is a linked worktree and its common Git
+  directory is not in a directory the role gets, a warning names it. Add
+  that Git directory to `write`; blt-loop adds nothing.
+- `blt-loop config --show` and the preparation stop print the
+  `Write dirs:` line, each refused entry and each Git warning.
+
 ## Roles from words
 
 By default an agent starts no role on its own: when the person writes

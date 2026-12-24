@@ -138,6 +138,10 @@ issue in progress keeps the worktree its handoff records.
   `"channel"` to a directory or `false`, `"talk"` to `ask` or `free`, and
   `"listen"` to `start` or `always`. Keep the `navigator` key as it is.
   With no `model`, there is no model check.
+- `write` is optional: an object from a project root to a list of
+  directories (absolute, `~/...` or relative to the root) that the
+  developer and the closer may write. Add it only when the person asks.
+  Keep the `write` key as it is.
 - The supervisor is not in the file; the person chooses its model in their
   own session.
 
@@ -170,7 +174,7 @@ issue in progress keeps the worktree its handoff records.
    With two or more profiles, ask which profile each agent takes
    (`default` as an object, `*` for the rest). Keep the loop file's
    `navigator` (including `model`), `receive`, `signal`,
-   `navigator_commit` and `stats` keys as they are.
+   `navigator_commit`, `write` and `stats` keys as they are.
 8. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.

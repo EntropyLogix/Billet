@@ -1424,7 +1424,18 @@ struct LaunchedSession {
     pid: u32,
 }
 
+fn key_writes_extra(key: &str) -> bool {
+    matches!(key, "dev" | "closer")
+}
+
+fn writes_extra(role: &RoleCall) -> bool {
+    key_writes_extra(&role.key)
+}
+
 fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSession, u8>> {
+    if let Some(code) = crate::write_dirs::refuse(&run.issue.root) {
+        return Ok(Err(code));
+    }
     if let Some(report) = &role.report {
         let path = run.issue.root.join(report);
         if !path.exists() {
@@ -1541,6 +1552,10 @@ fn launch_session_at(
     info_field(&mut info, "question", question.as_bytes());
     info_field(&mut info, "tmp", &path_bytes(&tmp));
     info_field(&mut info, "worktree", &path_bytes(worktree));
+    if writes_extra(role) {
+        let found = crate::write_dirs::resolve(&run.issue.root, Some(worktree));
+        info_field(&mut info, "write", &found.encoded());
+    }
     info_field(&mut info, "started", began.as_bytes());
     info_field(&mut info, "part", began.as_bytes());
     if let Some(meta) = &role.meta {
@@ -1644,6 +1659,17 @@ fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
     out.write_all(b"Log: ")?;
     out.write_all(&path_bytes(&dir.join("log")))?;
     out.write_all(b"\n")?;
+    if writes_extra(role) && matches!(role.setting.agent.as_str(), "opencode" | "devin" | "pi") {
+        let found = crate::write_dirs::resolve(&run.issue.root, None);
+        if !found.dirs.is_empty() {
+            writeln!(
+                out,
+                "Write dirs: {} has no option for more directories; {} not given to it",
+                role.setting.agent,
+                found.shown()
+            )?;
+        }
+    }
     let mut next = Vec::new();
     next.extend_from_slice(&run.loop_name);
     next.extend_from_slice(b" session wait ");
@@ -1734,6 +1760,9 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
         Err(code) => return Ok(code),
     };
     if let Err(code) = need_run(&run) {
+        return Ok(code);
+    }
+    if let Some(code) = crate::write_dirs::refuse(&run.issue.root) {
         return Ok(code);
     }
     let table = run.state().table_bytes();
@@ -3075,6 +3104,28 @@ mod role_tests {
                 check_navigator_session_one_roles(&mutant).is_err(),
                 "mutant unexpectedly passed: {old} -> {new}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod write_dirs_tests {
+    use super::key_writes_extra;
+
+    #[test]
+    fn only_the_developer_and_the_closer_write_extra_directories() {
+        assert!(key_writes_extra("dev"));
+        assert!(key_writes_extra("closer"));
+        for key in [
+            "designer",
+            "architect",
+            "contract-audit",
+            "audit-1",
+            "audit-2",
+            "lead",
+            "gate",
+        ] {
+            assert!(!key_writes_extra(key), "{key}");
         }
     }
 }

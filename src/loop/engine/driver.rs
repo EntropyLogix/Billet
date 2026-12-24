@@ -1444,6 +1444,7 @@ impl Driver {
                         lines.push(format!("Preparation: {prepared}"));
                     }
                     lines.extend(engine::preparation_role_lines(&state.table_bytes()));
+                    lines.extend(crate::write_dirs::resolve(&issue.root, None).lines());
                     let stop = engine::answer_stop(
                         &issue,
                         &self.loop_name,

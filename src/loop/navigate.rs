@@ -2629,6 +2629,15 @@ impl Nav {
             }
         }
         let mut out = cat(&[b"Role:  navigator\nRoot:  ", &self.root, b"\n"]);
+        let write = crate::write_dirs::resolve(Path::new(&crate::os_from_bytes(&self.root)), None);
+        out.extend_from_slice(&write.header(false));
+        if !write.problems.is_empty() {
+            out.extend_from_slice(&cat(&[
+                b"Warning: write directory refused, so no role starts for this project until \"write\" is fixed: ",
+                write.problems.join("; ").as_bytes(),
+                b"\n",
+            ]));
+        }
         if let Some(model) = self.loop_file.navigator_model() {
             out.extend_from_slice(&cat(&[b"Model: ", model.as_bytes(), b"\n"]));
         }

@@ -12825,7 +12825,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -21224,11 +21224,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -21236,13 +21236,13 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile mixed (default), rounds: 3\n"
+        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
     assert!(
         s.ok(&["config"], &[])
-            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
+            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nWrite dirs: none (not set)\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
     );
     s.refused(
         &["work", &id],
@@ -27907,7 +27907,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -27925,7 +27925,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile mixed (default), rounds: 3\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -27937,7 +27937,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     );
     s.write_loop_file("[]");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
+        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nWrite dirs: none (not set)\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
         file.display()
     )));
 
@@ -32730,7 +32730,7 @@ fn loop_config_show_prints_the_settings() {
         (
             None,
             format!(
-                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\n{none}Problems: none\n"
             ),
         ),
         (
@@ -32739,7 +32739,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -32752,7 +32752,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -32764,7 +32764,7 @@ fn loop_config_show_prints_the_settings() {
                 )
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nStats: on\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
+                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nWrite dirs: none (not set)\nStats: on\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
             ),
         ),
         (
@@ -32773,7 +32773,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()
@@ -32782,7 +32782,7 @@ fn loop_config_show_prints_the_settings() {
         (
             Some(r#"{"invoke": "session"}"#.to_string()),
             format!(
-                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nWrite dirs: none (not set)\nStats: on\n{none}Problems: none\n"
             ),
         ),
     ];
@@ -89636,4 +89636,550 @@ fn loop_session_start_refuses_when_program_has_another_version() {
         env!("CARGO_PKG_VERSION")
     );
     assert!(err.starts_with(&expected), "{err}");
+}
+
+#[cfg(unix)]
+fn write_dirs_file(s: &Supervised, write: &str, profile: &str) {
+    s.write_loop_file(&format!(
+        r#"{{"write": {write}, "supervisor": {{"default": "p", "profiles": {{"p": {profile}}}}}}}"#
+    ));
+}
+
+#[cfg(unix)]
+fn write_dirs_for(s: &Supervised, entries: &[&str]) -> String {
+    let list: Vec<String> = entries.iter().map(|e| format!("{e:?}")).collect();
+    format!(r#"{{"{}": [{}]}}"#, s.main.display(), list.join(", "))
+}
+
+#[cfg(unix)]
+fn extra_dir(s: &Supervised, name: &str) -> String {
+    let dir = s.root.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::canonicalize(&dir).unwrap().display().to_string()
+}
+
+#[cfg(unix)]
+fn dev_in(profile: &str, agent: &str) -> String {
+    profile.replace(
+        r#""dev":       {"agent": "claude", "model": "sonnet", "effort": "medium"}"#,
+        &format!(r#""dev": {{"agent": "{agent}", "model": "m", "effort": "low"}}"#),
+    )
+}
+
+#[cfg(unix)]
+fn add_dir_pairs(args: &[String]) -> Vec<String> {
+    args.windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].clone())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_reach_dev_sessions_of_claude_and_not_read_roles() {
+    let s = Supervised::new("swrite-claude", &["claude"]);
+    let extra = extra_dir(&s, "extra");
+    let second = extra_dir(&s, "second");
+    let write = write_dirs_for(&s, &[&extra, "../second"]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let id = add(&s.main, "Write dirs");
+    s.legacy_ok(&["work", &id], &[]);
+    s.ok(&["session", "start", &id, "dev"], &[]);
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    let design = add(&s.main, "Read role");
+    s.legacy_ok(&["work", &design], &[]);
+    s.ok(&["session", "start", &design, "design"], &[]);
+    s.wait_for(&design, &[]);
+    let calls = s.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let root = s.main.display().to_string();
+    let dirs = add_dir_pairs(&calls[0].1);
+    assert_eq!(dirs.len(), 4, "{dirs:?}");
+    assert_eq!(dirs[0], root);
+    assert_eq!(dirs[2..], [extra.clone(), second.clone()], "{dirs:?}");
+    let design_dirs = add_dir_pairs(&calls[1].1);
+    assert_eq!(design_dirs.len(), 2, "{design_dirs:?}");
+    assert!(!design_dirs.contains(&extra), "{design_dirs:?}");
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains(&format!(
+            "\nWrite dirs: {extra}, {second} (dev and closer)\nStats: on\n"
+        )),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_reach_agy_and_codex_dev_sessions() {
+    let s = Supervised::new("swrite-agy-codex", &["claude", "agy", "codex"]);
+    let extra = extra_dir(&s, "extra");
+    let write = write_dirs_for(&s, &[&extra]);
+    write_dirs_file(&s, &write, &agy_profile("gem", ""));
+    let id = add(&s.main, "Agy write");
+    s.legacy_ok(&["work", &id], &[]);
+    s.ok(&["session", "start", &id, "dev"], &[]);
+    s.wait_for(&id, &[]);
+    let calls = s.calls();
+    let dirs = add_dir_pairs(&calls[0].1);
+    assert_eq!(dirs.last(), Some(&extra), "{calls:?}");
+
+    let codex = dev_in(&profile_json("", "claude"), "codex");
+    write_dirs_file(&s, &write, &codex);
+    let id = add(&s.main, "Codex write");
+    s.legacy_ok(&["work", &id], &[]);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    s.wait_for(&id, &[]);
+    s.answer(&id, &question, "Yes.");
+    s.wait_for(&id, &[]);
+    let calls = s.calls();
+    let codex_calls: Vec<&Vec<String>> = calls
+        .iter()
+        .filter(|(agent, _)| agent == "codex")
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(codex_calls.len(), 2, "{calls:?}");
+    let start = add_dir_pairs(codex_calls[0]);
+    assert_eq!(start.last(), Some(&extra), "{start:?}");
+    let resume = codex_calls[1];
+    let roots = resume
+        .iter()
+        .find(|arg| arg.starts_with("sandbox_workspace_write.writable_roots="))
+        .unwrap();
+    assert!(roots.ends_with(&format!(",\"{extra}\"]")), "{roots}");
+    assert!(add_dir_pairs(resume).is_empty(), "{resume:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_have_one_line_for_agents_with_no_option() {
+    let s = Supervised::new("swrite-none", &["opencode", "devin", "pi"]);
+    let extra = extra_dir(&s, "extra");
+    let write = write_dirs_for(&s, &[&extra]);
+    for (agent, profile) in [
+        ("opencode", opencode_profile("provider/model", "high")),
+        ("devin", devin_profile("model-devin", "")),
+        ("pi", pi_profile("provider/model", "high")),
+    ] {
+        write_dirs_file(&s, &write, &profile);
+        let id = add(&s.main, &format!("None {agent}"));
+        s.legacy_ok(&["work", &id], &[]);
+        let out = s.ok(&["session", "start", &id, "dev"], &[]);
+        assert!(
+            out.contains(&format!(
+                "\nWrite dirs: {agent} has no option for more directories; {extra} not given to it\n"
+            )),
+            "{out}"
+        );
+        s.wait_for(&id, &[]);
+        for (_, args) in s.calls() {
+            assert!(!args.contains(&extra), "{args:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_show_in_role_headers() {
+    let s = Supervised::new("swrite-header", &["claude"]);
+    let extra = extra_dir(&s, "extra");
+    let write = write_dirs_for(&s, &[&extra]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let id = add(&s.main, "Headers");
+    let dev_id = add(&s.main, "Headers dev");
+    let work_id = add(&s.main, "Headers work");
+    let out = s.ok(&["design", &id], &[]);
+    assert!(
+        out.contains(&format!(
+            "Root:  {} (paths below are relative to it)\nExtra: {extra} (read)\n",
+            s.main.display()
+        )),
+        "{out}"
+    );
+    let out = s.ok(&["dev", &dev_id], &[]);
+    assert!(
+        out.contains(&format!(
+            "(paths below are relative to it)\nExtra: {extra} (write)\n"
+        )),
+        "{out}"
+    );
+    let out = s.legacy_ok(&["work", &work_id], &[]);
+    assert!(out.contains(&format!("\nExtra: {extra} (read)\n")), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_show_in_audit_and_close_headers() {
+    let s = Supervised::new("swrite-header-audit", &["claude"]);
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        let o = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&s.main)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+    }
+    let extra = extra_dir(&s, "extra");
+    let write = write_dirs_for(&s, &[&extra]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let id = s.add("Audit and close headers");
+    accepted_review(&s, &id);
+    let out = s.ok(&["audit", &id], &[]);
+    assert!(out.contains(&format!("\nExtra: {extra} (read)\n")), "{out}");
+    let out = s.ok(&["close", &id], &[]);
+    assert!(
+        out.contains(&format!("\nExtra: {extra} (write)\n")),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_refuse_a_path_with_a_tab_or_a_newline() {
+    let s = Supervised::new("swrite-tab", &["claude"]);
+    let real = extra_dir(&s, "real-dir");
+    let id = add(&s.main, "Tab path");
+    for (n, name) in ["a\tb", "c\nd"].into_iter().enumerate() {
+        let odd = s.root.join(name);
+        fs::create_dir_all(&odd).unwrap();
+        let link = s.root.join(format!("link-{n}"));
+        std::os::unix::fs::symlink(&odd, &link).unwrap();
+        let write = write_dirs_for(&s, &[&real, &link.display().to_string()]);
+        write_dirs_file(&s, &write, &profile_json("", "claude"));
+        let err = s.refused(&["dev", &id], &[], "");
+        assert!(
+            err.contains("refused, the path has a tab or a newline") && err.contains("link-"),
+            "{err}"
+        );
+        let shown = s.ok(&["config", "--show"], &[]);
+        assert!(
+            shown.contains(&format!(
+                "\nWrite dirs: {real} (dev and closer)\nWrite dirs: \""
+            )) && shown.contains("refused, the path has a tab or a newline"),
+            "{shown}"
+        );
+    }
+    assert!(s.calls().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_refused_entry_stops_session_start_and_calls_no_agent() {
+    let s = Supervised::new("swrite-session-refuse", &["claude"]);
+    write_dirs_file(&s, "{}", &profile_json("", "claude"));
+    let id = add(&s.main, "Session refuse");
+    s.legacy_ok(&["work", &id], &[]);
+    let write = write_dirs_for(&s, &["nowhere"]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    for role in ["dev", "design"] {
+        let err = s.refused(&["session", "start", &id, role], &[], "");
+        assert!(
+            err.starts_with("blt-loop: ")
+                && err.contains("\"nowhere\": the directory does not exist")
+                && err.contains("\nNext: fix \"write\" for this project in the global loop file"),
+            "{role}: {err}"
+        );
+    }
+    assert!(s.calls().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_refuse_wide_and_hidden_paths() {
+    let s = Supervised::new("swrite-refuse", &["claude"]);
+    let home = s.root.join("home");
+    let hidden = home.join(".secret/inside");
+    fs::create_dir_all(&hidden).unwrap();
+    let plain = home.join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    let a_file = s.root.join("a-file");
+    fs::write(&a_file, "x").unwrap();
+    let link = s.root.join("link-to-home");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let hidden_link = s.root.join("link-hidden");
+    std::os::unix::fs::symlink(home.join(".secret"), &hidden_link).unwrap();
+    let id = add(&s.main, "Refuse");
+    let cases: Vec<(String, &str)> = vec![
+        ("nowhere".into(), "the directory does not exist"),
+        (a_file.display().to_string(), "not a directory"),
+        ("/".into(), "refused, it is the top directory"),
+        ("~/".into(), "refused, it is the home directory"),
+        (home.display().to_string(), "it is the home directory"),
+        (
+            s.root.display().to_string(),
+            "refused, it is a parent of the home directory",
+        ),
+        (
+            s.root.parent().unwrap().display().to_string(),
+            "refused, it is a parent of the home directory",
+        ),
+        (
+            "~/.secret".into(),
+            "refused, it is a hidden directory of the home directory, or inside one",
+        ),
+        (
+            hidden.display().to_string(),
+            "refused, it is a hidden directory of the home directory, or inside one",
+        ),
+        (link.display().to_string(), "it is the home directory"),
+        (
+            hidden_link.display().to_string(),
+            "it is a hidden directory of the home directory, or inside one",
+        ),
+    ];
+    for (entry, reason) in &cases {
+        let write = write_dirs_for(&s, &[entry]);
+        write_dirs_file(&s, &write, &profile_json("", "claude"));
+        for args in [
+            vec!["dev", id.as_str()],
+            vec!["design", id.as_str()],
+            vec!["arch", id.as_str()],
+            vec!["audit", id.as_str()],
+            vec!["work", id.as_str()],
+            vec!["close", id.as_str()],
+        ] {
+            let err = s.refused(&args, &[], "");
+            assert!(
+                err.contains(reason)
+                    && err.contains(
+                        "the global loop file gives this project a write directory that is refused:"
+                    )
+                    && err
+                        .contains("\nNext: fix \"write\" for this project in the global loop file"),
+                "{args:?} {entry}: {err}"
+            );
+        }
+        let shown = s.ok(&["config", "--show"], &[]);
+        assert!(
+            shown.contains("\nWrite dirs: none (not set)\nWrite dirs: \"")
+                && shown.contains(reason),
+            "{entry}: {shown}"
+        );
+    }
+    let write = write_dirs_for(&s, &[&plain.display().to_string()]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    s.ok(&["design", &id], &[]);
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains(&format!(
+            "\nWrite dirs: {} (dev and closer)\n",
+            fs::canonicalize(&plain).unwrap().display()
+        )),
+        "{shown}"
+    );
+    let other = dir("swrite-other-home");
+    let other_home = other.display().to_string();
+    s.write_loop_file(&format!(
+        r#"{{"write": {}}}"#,
+        write_dirs_for(&s, &[&s.root.display().to_string()])
+    ));
+    s.refused(
+        &["design", &id],
+        &[("HOME", &other_home)],
+        "refused, it is a parent of the project root",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_warn_about_the_git_directory_of_a_linked_worktree() {
+    let s = Supervised::new("swrite-git", &["claude"]);
+    let repo = s.root.join("second-repo");
+    fs::create_dir_all(&repo).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+    };
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a"), "a").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "init"]);
+    let linked = s.root.join("linked");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let linked = fs::canonicalize(&linked).unwrap().display().to_string();
+    let common = fs::canonicalize(repo.join(".git"))
+        .unwrap()
+        .display()
+        .to_string();
+    let id = add(&s.main, "Git warning");
+    let write = write_dirs_for(&s, &[&linked]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let shown = s.ok(&["config", "--show"], &[]);
+    let warning = format!(
+        "\nGit warning: {linked} is a linked worktree and its Git directory {common} is not in a directory the role gets; add the Git directory to \"write\" in the global loop file\n"
+    );
+    assert!(shown.contains(&warning), "{shown}");
+    let write = write_dirs_for(&s, &[&linked, &common]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(!shown.contains("Git warning"), "{shown}");
+    let write = write_dirs_for(&s, &[&repo.display().to_string()]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(!shown.contains("Git warning"), "{shown}");
+    let _ = id;
+    let apart = s.root.join("apart-repo");
+    let apart_git = s.root.join("apart-git");
+    fs::create_dir_all(&apart).unwrap();
+    let o = Command::new("git")
+        .args(["init", "-q", "-b", "main", "--separate-git-dir"])
+        .arg(&apart_git)
+        .arg(&apart)
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    let write = write_dirs_for(
+        &s,
+        &[&fs::canonicalize(&apart).unwrap().display().to_string()],
+    );
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(!shown.contains("Git warning"), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_come_only_from_the_global_loop_file() {
+    let s = Supervised::new("swrite-source", &["claude"]);
+    let extra = extra_dir(&s, "extra");
+    let write = write_dirs_for(&s, &[&extra]);
+    write_dirs_file(&s, "{}", &profile_json("", "claude"));
+    fs::write(
+        s.main.join(".blt/loop.json"),
+        format!(r#"{{"write": {write}}}"#),
+    )
+    .unwrap();
+    let err = s.ok(&["config", "--show"], &[]);
+    assert!(err.contains("unknown key \"write\""), "{err}");
+    fs::remove_file(s.main.join(".blt/loop.json")).unwrap();
+    let config = fs::read_to_string(s.main.join(".blt/config.json")).unwrap_or_default();
+    let mut value: Value = serde_json::from_str(&config).unwrap_or(serde_json::json!({}));
+    value["loop"] = serde_json::json!({"mode": "checkout", "write": serde_json::from_str::<Value>(&write).unwrap()});
+    fs::write(s.main.join(".blt/config.json"), value.to_string()).unwrap();
+    let id = add(&s.main, "Source");
+    let out = s.run(&["design", &id], &[]);
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!shown.contains(&format!("Extra: {extra}")), "{shown}");
+    let shown = String::from_utf8_lossy(&s.run(&["config", "--show"], &[]).stdout).into_owned();
+    assert!(!shown.contains(&extra), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_form_problems_are_loop_file_problems() {
+    let s = Supervised::new("swrite-form", &["claude"]);
+    for (value, problem) in [
+        ("[]", "- write: not a JSON object\n"),
+        (r#"{"/p": "x"}"#, "- write.\"/p\": not a list of paths\n"),
+        (r#"{"/p": [1]}"#, "- write.\"/p\": not a list of paths\n"),
+        (r#"{"/p": [""]}"#, "- write.\"/p\": not a list of paths\n"),
+        (
+            r#"{"/p": ["a\u0001b"]}"#,
+            "- write.\"/p\": not a list of paths\n",
+        ),
+    ] {
+        s.write_loop_file(&format!(r#"{{"write": {value}}}"#));
+        let shown = s.ok(&["config", "--show"], &[]);
+        assert!(shown.contains(problem), "{value}: {shown}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_show_in_the_preparation_stop() {
+    let s = cruise_setup(
+        "engine-prep-write",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Prep write");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: the issue was already open",
+    ]);
+    let first = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        first.contains("\n  Write dirs: none (not set)\n"),
+        "{first}"
+    );
+    let extra = extra_dir(&s, "prep-extra");
+    let mut file: Value =
+        serde_json::from_str(&fs::read_to_string(s.loop_file()).unwrap()).unwrap();
+    file["write"] = serde_json::from_str(&write_dirs_for(&s, &[&extra])).unwrap();
+    s.write_loop_file(&file.to_string());
+    let id = s.add("Prep write two");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: the issue was already open",
+    ]);
+    let second = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        second.contains(&format!("\n  Write dirs: {extra} (dev and closer)\n")),
+        "{second}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_refused_entry_only_warns_the_navigator() {
+    let s = Supervised::new("swrite-nav", &["claude"]);
+    let write = write_dirs_for(&s, &["nowhere"]);
+    write_dirs_file(&s, &write, &profile_json("", "claude"));
+    let out = s.ok(&["navigate"], &[]);
+    assert!(out.contains("Role:  navigator\n"), "{out}");
+    assert!(
+        out.contains(
+            "Warning: write directory refused, so no role starts for this project until \"write\" is fixed: \"nowhere\": the directory does not exist\n"
+        ),
+        "{out}"
+    );
+    let out = s.ok(&["navigate", "load", "--list"], &[]);
+    assert!(!out.contains("refused"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_write_dirs_show_in_config_with_an_invalid_global_file() {
+    let s = Supervised::new("swrite-invalid", &["claude"]);
+    s.write_loop_file(r#"{"write": []}"#);
+    let out = s.ok(&["config", "--show"], &[]);
+    assert!(out.contains("\nWrite dirs: none (not set)\n"), "{out}");
+    assert!(out.contains("write: not a JSON object"), "{out}");
 }

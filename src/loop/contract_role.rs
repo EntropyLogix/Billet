@@ -102,6 +102,9 @@ pub(crate) fn run_loaded(
         Ok(issue) => issue,
         Err(code) => return Ok(code),
     };
+    if let Some(code) = crate::write_dirs::refuse(&issue.root) {
+        return Ok(code);
+    }
     if let Some((message, next)) = gate(&issue, role, loop_name) {
         return refuse(&message, next.as_deref());
     }
@@ -361,6 +364,7 @@ fn show_role(
         &mut out,
         &[b"Root:  ", &root, b" (paths below are relative to it)"],
     )?;
+    out.write_all(&crate::write_dirs::resolve(&issue.root, None).header(false))?;
     line(&mut out, &[b"Claim: ", claim])?;
     if role == Role::Audit {
         let authors = match status::contract_authors(issue) {

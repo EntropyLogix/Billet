@@ -74,6 +74,7 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     let tmp = field(&info, "tmp");
     let worktree = field(&info, "worktree");
     let question = field(&info, "question");
+    let write = field(&info, "write");
     let state = SessionState {
         run_file: state_dir.join("run"),
         roles_file: state_dir.join("roles"),
@@ -82,6 +83,11 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     let mut dirs: Vec<Vec<u8>> = Vec::new();
     for dir_bytes in [path_bytes(&root).into_owned(), worktree, tmp.clone()] {
         if !dir_bytes.is_empty() && !dirs.contains(&dir_bytes) {
+            dirs.push(dir_bytes);
+        }
+    }
+    for dir_bytes in crate::write_dirs::decode(&write) {
+        if !dirs.contains(&dir_bytes) {
             dirs.push(dir_bytes);
         }
     }

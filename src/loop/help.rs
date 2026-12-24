@@ -34,7 +34,7 @@ pub struct Command {
 
 macro_rules! navigate_usage {
     () => {
-        "usage: blt-loop navigate [--talk [Nd|all]], or blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] [--talk [Nd|all]] | load --list | shared DIR | shared --no | channel | channel DIR | channel --no | listen start|always | talk ask|free | say [--wake NAME[,NAME...]|all] [--] TEXT | inbox [--wait]"
+        "usage: blt-loop navigate, or blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | load [--today | --days N | --day YYYY-MM-DD | --all] | load --list | shared DIR | shared --no | channel | channel DIR | channel --no | listen start|always | talk ask|free | say [--wake NAME[,NAME...]|all] [--] TEXT | inbox [--wait]"
     };
 }
 
@@ -123,10 +123,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["navigate"],
-        usage: concat!(
-            navigate_usage!(),
-            "\n--talk also lists the talk files of the last N days with a talk, or of all days; with no value it uses load_talk of the loop file, else 1d. load_talk also applies to navigate load with no --talk."
-        ),
+        usage: navigate_usage!(),
         handler: Some(Handler::Navigate),
     },
     Command {
@@ -390,23 +387,13 @@ pub const COMMANDS: &[Command] = &[
         handler: None,
     },
     Command {
-        path: &["navigate", "pause"],
-        usage: "usage: blt-loop navigate pause",
-        handler: None,
-    },
-    Command {
-        path: &["navigate", "resume"],
-        usage: "usage: blt-loop navigate resume",
-        handler: None,
-    },
-    Command {
-        path: &["navigate", "save"],
-        usage: "usage: blt-loop navigate save [INSTRUCTION]",
-        handler: None,
-    },
-    Command {
         path: &["navigate", "load"],
-        usage: "usage: blt-loop navigate load [N] [--talk [Nd|all]] | blt-loop navigate load --list\n--talk also lists the talk files of the last N days with a talk, or of all days; with no value it uses load_talk of the loop file, else 1d. With load_talk set, load with no --talk gives that talk.",
+        usage: "usage: blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all | --list]\nload writes the day files again from the transcripts of all navigator sessions of the project, puts the talk of the chosen days in one file, and names that file to read. No option: all days. --list: each day with its size; loads nothing.",
+        handler: None,
+    },
+    Command {
+        path: &["hook", "compact"],
+        usage: "usage: blt-loop hook compact\nClaude Code runs it as a SessionStart hook. It reads the hook input on stdin. After a compaction of a navigator session, it prints the last talk with the person and the command to load the talk; else it prints nothing.",
         handler: None,
     },
     Command {
@@ -496,6 +483,13 @@ pub fn wants_help(args: &[&[u8]]) -> bool {
         }
     }
     false
+}
+
+pub fn usage_for_hook() -> &'static str {
+    COMMANDS
+        .iter()
+        .find(|command| command.path == ["hook", "compact"])
+        .map_or("usage: blt-loop hook compact", |command| command.usage)
 }
 
 pub fn usage_for(args: &[&[u8]]) -> Option<&'static str> {

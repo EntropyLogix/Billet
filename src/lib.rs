@@ -9,6 +9,7 @@ pub mod hold;
 pub mod ident;
 mod instructions;
 mod integration;
+pub use integration::{HookSpec, session_start_update};
 pub mod issue;
 pub mod mcp;
 pub mod memory;

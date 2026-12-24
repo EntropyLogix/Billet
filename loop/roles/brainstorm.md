@@ -14,9 +14,7 @@ code and start no role. TOPIC below is the name in `Topic:`.
    only when its summary matters for this talk.
 3. If there is an open brainstorm, go on from its open points. Ask a settled
    point again only when a new fact changes it.
-4. If the output has a `Paused:` line, say first that the result cannot be
-   saved until the person agrees to `{{LOOP}} navigate resume`.
-5. Say in at most 3 lines how you understand the problem and what you found,
+4. Say in at most 3 lines how you understand the problem and what you found,
    with the source. Ask the first question in the same message.
 
 ## Questions

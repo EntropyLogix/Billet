@@ -767,21 +767,6 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
                             listen.tojson()
                         ));
                     }
-                    if let Some(load_talk) = item.get("load_talk") {
-                        let valid = load_talk.is("all")
-                            || load_talk.str().is_some_and(|text| {
-                                text.strip_suffix('d')
-                                    .filter(|value| value.bytes().all(|b| b.is_ascii_digit()))
-                                    .and_then(|value| value.parse::<usize>().ok())
-                                    .is_some_and(|value| value > 0)
-                            });
-                        if !valid {
-                            out.push(format!(
-                                "navigator.{label}.load_talk: unknown value {}; use \"Nd\" or \"all\"",
-                                load_talk.tojson()
-                            ));
-                        }
-                    }
                 }
             }
         }
@@ -1214,12 +1199,6 @@ impl LoopFile {
 
     pub(crate) fn navigator_listen(&self, root: &[u8]) -> &str {
         self.navigator_listen_set(root).unwrap_or("start")
-    }
-
-    pub(crate) fn navigator_load_talk(&self, root: &[u8]) -> Option<&str> {
-        self.navigator_entry(root)
-            .and_then(|entry| entry.get("load_talk"))
-            .and_then(J::str)
     }
 
     pub(crate) fn other_channels(&self, root: &[u8]) -> Vec<String> {
@@ -2366,9 +2345,6 @@ fn settings_block(
         None => parts_line(out, &[b"Talk: ask (not set)"])?,
         Some(value) => parts_line(out, &[b"Talk: ", value.as_bytes()])?,
     }
-    if let Some(value) = file.navigator_load_talk(&root_bytes) {
-        parts_line(out, &[b"Load talk: ", value.as_bytes()])?;
-    }
     match file.channel(&root_bytes) {
         ChannelSetting::Missing => parts_line(out, &[b"Channel: off (not set)"])?,
         ChannelSetting::Refused => parts_line(out, &[b"Channel: off (refused)"])?,
@@ -2592,26 +2568,13 @@ mod tests {
     }
 
     #[test]
-    fn navigator_load_talk_is_days_or_all() {
-        for value in ["1d", "14d", "all"] {
+    fn navigator_load_talk_is_ignored_with_any_value() {
+        for value in ["\"1d\"", "\"all\"", "\"0d\"", "3", "null", "{}"] {
             assert!(
                 problems(&format!(
-                    r#"{{"navigator": {{"/p": {{"load_talk": "{value}"}}}}}}"#
+                    r#"{{"navigator": {{"/p": {{"load_talk": {value}}}}}}}"#
                 ))
                 .is_empty(),
-                "{value}"
-            );
-        }
-        for value in [
-            "\"0d\"", "\"d\"", "\"+1d\"", "\"2\"", "\"All\"", "3", "null",
-        ] {
-            assert_eq!(
-                problems(&format!(
-                    r#"{{"navigator": {{"/p": {{"load_talk": {value}}}}}}}"#
-                )),
-                vec![format!(
-                    "navigator.\"/p\".load_talk: unknown value {value}; use \"Nd\" or \"all\""
-                )],
                 "{value}"
             );
         }

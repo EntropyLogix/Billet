@@ -819,10 +819,11 @@ to the person and gives the exact answer text. It does no role work unless
 the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so. After a
-compaction, the navigator runs `blt-loop navigate --talk` before other work,
-reads its output, the talk files and the decisions that the work needs, and
-puts this rule in the compaction summary when it helps to write one. The talk goes on:
-the navigator decides what to tell the person.
+compaction, the navigator runs `navigate load --days 2` and reads the file
+it names, whole, before its next answer and before other work,
+then the decisions that the work needs. It puts this rule in the
+compaction summary when it helps to write one. The talk goes on: the
+navigator decides what to tell the person.
 
 Only one machine may write project or shared navigator notes at a time. To
 hand notes to another machine, stop the navigator, commit and push the notes,
@@ -846,8 +847,7 @@ notes addresses to the shared notebook (`use shared:CHAPTER`,
 `find shared:TEXT`, `move chapter FROM TO`, `move FROM.TOPIC TO`). Use
 `find -- TEXT` to search project notes for text that starts with
 `shared:`. blt-loop never commits shared files (the person, or the navigator
-on the person's word, commits them), and a project pause blocks only
-project edits.
+on the person's word, commits them).
 
 The navigator channel is separate from shared notes. Set it with
 `blt-loop navigate channel DIR`, or refuse it with `blt-loop navigate channel --no`.
@@ -1061,73 +1061,98 @@ that allows it in `--reason` (for example `cruise.accept 12`). The start prints
 when the notes have no chapter `cruise`, and `Work contract: chapter
 cruise` when it is present.
 
-`blt-loop navigate save [INSTRUCTION]` reads the transcript of the current
-Claude Code, Codex or Antigravity (`agy`) session and saves a short text in
-the loop state folder (`${XDG_STATE_HOME:-~/.local/state}/blt-loop/`), not
-in the repository or the notes. For `agy`, the transcript is
-`$ANTIGRAVITY_APP_DATA_DIR/brain/ID/.system_generated/logs/transcript.jsonl`
-(`~/.gemini/antigravity-cli/...` when the variable is not set). The text
-has the session ID, working folder, branch, files changed in the session,
-issue IDs of this project that shell commands named (on one line),
-background tasks that had not ended at save time with their commands, the
-last state of the task list, the last exchanges between the person and the
-agent (no tool output), and the INSTRUCTION. Times are local. The new session checks the
-background tasks before it starts work. Save keeps the 10 newest saved
-states of the project and removes older ones after it writes the new state.
-It removes no other file. It does not use a saved number again. Save prints
-the number of the saved text and the next step. For another agent, `save`
-refuses: it has no session reader for it. Its `Next:` line says to put the
-state in an open thread.
+`blt-loop navigate` gives the notes only: header, index, open threads and
+role text. It adds the agent session to the file `sessions` in the
+navigator state directory
+(`${XDG_STATE_HOME:-~/.local/state}/blt-loop/<root hash>/navigator/`), not
+in the repository or the notes. Loop role sessions
+(`BLT_LOOP_SUPERVISED=1`) are not added.
 
-`blt-loop navigate load` loads the newest saved state. `blt-loop navigate load N`
-loads state N. Both print the same start output as `blt-loop navigate`
-(header, index, open threads and role text), then `--- saved state N ---`
-and the saved state. The INSTRUCTION is near the top of the saved state.
-With `--talk`, the state is printed without `Recent exchanges`, as the talk
-holds them.
-`blt-loop navigate load --list` lists the saved states, newest first, one
-short line for each with number, date and the start of the INSTRUCTION. It
-loads nothing. If no saved state exists, `load` and `load --list` say so
-and give a `Next:` line. When a loaded text has an INSTRUCTION, the
-navigator does it as the person's next message.
+`blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all]`
+gives the notes and the past talk with the person. Give at most one
+option; no option is the same as `--all`. Only days with a talk count,
+newest first: `--days 5` is the 5 newest of them. `--today` and `--day`
+with no talk on that day say so and load no other day. `load`:
 
-`blt-loop navigate load` prints the start output once in an agent session.
-After `blt-loop navigate` or `blt-loop navigate load` printed the start
-output in that session, a later `blt-loop navigate load` in the same agent
-session prints the saved state without the start output. An agent session
-without a session ID prints the start output each time. For example, run
-`blt-loop navigate save INSTRUCTION` with INSTRUCTION set to
-`continue the talk`, then in the new session run the one command
-`blt-loop navigate load`.
+1. adds the session to `sessions`, as `navigate` does;
+2. writes the day files again from the transcripts of all navigator
+   sessions of the project (Claude Code, Codex and Antigravity);
+3. puts the talk of the chosen days in one load file,
+   `load/AGENT-SID.md` in the state directory, and ends its output with
+   `Read PATH now, whole, in parts if needed.`
 
-The talk with the person lasts over a reset and a compaction.
-`blt-loop navigate`, `navigate load` and `navigate save` add the agent
-session to the file `sessions` in the navigator state directory
-(`$XDG_STATE_HOME/blt-loop/<root hash>/navigator/`). Loop role sessions are
-not added. From the transcripts of Claude Code, Codex and Antigravity, blt-loop
-writes one file for each local day and session in `talks/` of that
-directory: every word of the person and of the navigator, as written, with
-the time; each run of tool calls is one work line. `save` writes these
-files; each command that gives the talk writes them again.
+The load file has, for each chosen day, oldest first: all words of the
+person, all navigator texts in turns the person started, the last report
+before each message of the person, and the last report of the day file. A
+report is a navigator text in a turn that the person did not start (a
+background task, a channel message). In place of each run of other parts
+(reports, work lines, notes) there is one line, for example
+`(23:00-23:28: 29 reports, 4 work lines)`, with the times and the counts; a
+count of 0 is left out. The part of each day file starts with a line
+`Day file: PATH`, so the left out parts are in that file. The load file starts with the frame about a
+past talk: a request in it was answered, and a permission in it is not a
+permission now.
 
-`blt-loop navigate --talk [Nd|all]` and
-`blt-loop navigate load [N] [--talk [Nd|all]]` also list the talk files:
-`Nd` gives the last N days that have a talk, `all` gives every day. With no
-value, `--talk` uses the `load_talk` setting, else `1d`. The output gives
-the size and path of each file and does not print their text; the
-navigator reads them. Set `"navigator": {"ROOT": {"load_talk": "1d"}}` (or
-`"Nd"`, `"all"`) in the loop file to make `navigate load` with no `--talk`
-give that talk. In a new session the navigator runs
-`blt-loop navigate load --talk`.
+The output of `load` prints the notes start when this session has not seen
+it since its last compaction, then one line for each problem (for example
+`Talk may be old: cannot write PATH: ERROR`), then `Loaded now:`,
+`Loaded before:` and `Not loaded:` (each day with its size in KB, newest
+first, or `none`), `Total: N KB` (of `Loaded now`) and one last line:
+`No talk on YYYY-MM-DD. No load file.`, `No talk to load. No load file.`,
+`All chosen days are loaded already. No load file.`, or the `Read` line.
+All days with a talk are in one of the three lists. There is no size limit
+and no question. The size of a day is the size of its part in a load file.
 
-The talk files can hold private things. They are not in the repository or
-in the notes, and no command removes them. To remove them, remove the
-`talks/` directory, the `sessions` file and the `started` file. While the
-transcript of the running session is there, its talk comes back: the next
-`save` writes it, and `--talk` writes it after a `navigate` command has put
-the session in `sessions` again. The agents remove their old
-transcripts themselves (Claude Code: the `cleanupPeriodDays` setting,
-default 30 days); the talk files stay.
+blt-loop keeps the days each session has loaded in `loaded/AGENT-SID`. A
+second `load` gives only the days that are missing. New words in a loaded
+day are no reason to load it again. A compaction record in the transcript
+(Claude Code `compact_boundary`, Codex `compacted`, Antigravity
+`CHECKPOINT`) makes the next `load` give the chosen days and the notes
+again. A session with no session ID, or of an agent with no transcript
+reader, keeps no such file. When the load file cannot be written, `load`
+refuses with the error and a `Next:` line and changes nothing it keeps.
+
+`blt-loop navigate load --list` writes the day files again and gives each
+day with a talk and its size, newest first, ` loaded` after the days this
+session has loaded, and `Total`. It loads nothing: no talk into the
+context, no load file, no day marked as loaded.
+
+The day files are in `talks/` of the state directory, one for each local
+day and session: `DAY-AGENT-SID.md`. Each starts with `# DAY`,
+`Agent: AGENT`, `Session: SID` and `Transcript: PATH`. Then come the parts,
+oldest first, each with its time: `person`, `navigator`, `navigator, turn:
+KIND` (`task`, `channel` or `other`: the person did not start that turn),
+`work: ...` (one line for each run of tool calls) and `note` (a short
+thinking text of the agent, at most 2,000 characters). The words of the
+person and the navigator are as written, byte for byte, one part for each
+text block. When a text has a line in the form of a heading, its heading
+ends with `, lines: N`, so the part keeps its borders. Only `load` makes
+day files. When a transcript is gone, its day files stay as they are.
+When a transcript no longer has a day, that day file stays as it is. When
+the new text of a day no longer has a `person` or `navigator` part of the
+old day file, that old part stays in the file, in the place of its time.
+When a day file cannot be read or written, the old file stays and `load`
+goes on with one `Talk may be old` line.
+
+The day files and load files can hold private things. They are not in the
+repository or in the notes, and no command removes them. To remove them,
+remove the `talks/`, `load/` and `loaded/` directories and the `sessions`
+and `started` files. While a transcript is there, the next `load` writes
+its day files again. The agents remove their old transcripts themselves
+(Claude Code: the `cleanupPeriodDays` setting, default 30 days); after
+that only the day files have the talk.
+
+After a compaction in Claude Code, the `SessionStart` hook
+`blt-loop hook compact` (with `"matcher": "compact"`) gives a navigator
+session the last exchanges with the person from the transcript and the
+instruction to run `navigate load --days 2` in the project and
+read the file before the next answer. Its output stays under 10,000
+characters. It finds the project by `CLAUDE_PROJECT_DIR`, the `cwd` of
+the hook, or the `cwd` values in the transcript, and the session must be
+in that project's `sessions` file. In every other session, roles too, it
+prints nothing, and a fault in it never stops a session. Other agents
+have no such hook; the navigator role text says to run the same command
+after a compaction.
 
 The notes are plain Markdown files in one directory. Notes can stay in one
 set (`general` in the root directory) or split into chapters under
@@ -1150,8 +1175,9 @@ set (`general` in the root directory) or split into chapters under
 - `brainstorm/YYYY-MM-DD-CHAPTER.TOPIC.md`: one file for each brainstorm.
   Its head has the topic, chapter, date and state; the text is below it.
   A closed brainstorm has `State: closed DATE: SUMMARY` in its head.
-- `.state.json`: counters, replacement links and the pause state, one
-  JSON object made by blt-loop; do not edit it.
+- `.state.json`: counters and replacement links, one JSON object made by
+  blt-loop; do not edit it. A `pause` key from an older version is not
+  used and goes away with the next write.
 
 When chapters exist, `current.md` in the notes root keeps the current
 chapter. The start uses `general` when `current.md` is not there. It shows
@@ -1205,10 +1231,7 @@ nothing (`blt-loop navigate` prints them in its rules):
     move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
     rename chapter CHAPTER NEW
     rename topic [CHAPTER.]TOPIC NEW
-    pause
-    resume
-    save [INSTRUCTION]
-    load [N]
+    load [--today | --days N | --day YYYY-MM-DD | --all]
     load --list
 
 `find TEXT` prints open notes in full. A closed note is one line: place,
@@ -1250,8 +1273,7 @@ chapter, topic, decision or thread not in force and back; a chapter or
 topic close needs a one-line summary, a thread close may take a one-line
 result, and `decide TOPIC TEXT --replaces N` closes decision N and adds
 its replacement in one step. `remove KIND TARGET` deletes a note, and its
-notes for a topic or chapter. While paused, only reads,
-`remove`, `pause` and `resume` work.
+notes for a topic or chapter.
 
 Each edit changes all its files in one step or none. A command that makes
 `index.md` again (`topic`, `decide`, `open`, `done`, `close`, `reopen`,
@@ -1363,8 +1385,16 @@ installer's working directory. A role resolves a relative path from the
 issue root. Run the installer in the issue root, or use an absolute
 path. The
 `blt-loop` command is linked into `~/.local/bin` (`--bin=DIR` picks another
-directory on PATH); rerun the installer after updating the checkout. It
-touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
+directory on PATH); rerun the installer after updating the checkout. For
+Claude Code it adds one `SessionStart` group to
+`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`:
+`{"matcher": "compact", "hooks": [{"type": "command", "command": "blt-loop hook compact", "timeout": 10}]}`.
+All other content of the file stays byte for byte, and a second install
+adds nothing. A file it cannot read safely (not valid JSON, or `hooks` or
+`SessionStart` of the wrong type) stays as it is, with one line, and the
+install goes on. `--uninstall` does not change the settings: to remove the
+hook, remove that group from the file by hand. It touches no other
+settings or hooks. Devin reads the `~/.agents` copy, the same as
 Codex, and also lists the Claude Code copy as `/claude:blt-loop`. OpenCode
 reads the `~/.claude`, `~/.agents` and `${XDG_CONFIG_HOME:-~/.config}/opencode/skills`
 copies. Pi reads the `~/.agents` and

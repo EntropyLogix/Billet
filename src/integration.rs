@@ -264,25 +264,51 @@ fn splice(
     out
 }
 
-const COMPACT_GROUP: &str =
-    "{\"hooks\":[{\"type\":\"command\",\"command\":\"blt start --hook-json\",\"timeout\":5}]}";
+pub struct HookSpec<'a> {
+    pub command: &'a str,
+    pub timeout: u64,
+    pub matcher: Option<&'a str>,
+}
 
-fn hook_group(nl: &str, unit: &str, indent: &str, compact: bool) -> String {
+const BILLET_HOOK: HookSpec = HookSpec {
+    command: COMMAND,
+    timeout: 5,
+    matcher: None,
+};
+
+fn hook_group(nl: &str, unit: &str, indent: &str, compact: bool, spec: &HookSpec) -> String {
+    let command = Value::String(spec.command.to_string());
+    let timeout = spec.timeout;
+    let matcher = spec.matcher.map(|value| Value::String(value.to_string()));
     if compact {
-        return COMPACT_GROUP.to_string();
+        let matcher = matcher.map_or_else(String::new, |value| format!("\"matcher\":{value},"));
+        return format!(
+            "{{{matcher}\"hooks\":[{{\"type\":\"command\",\"command\":{command},\"timeout\":{timeout}}}]}}"
+        );
     }
+    let matcher = matcher.map_or_else(String::new, |value| {
+        format!("{nl}{indent}{unit}\"matcher\": {value},")
+    });
     format!(
-        "{{{nl}{indent}{unit}\"hooks\": [{nl}{indent}{unit}{unit}{{{nl}{indent}{unit}{unit}{unit}\"type\": \"command\",{nl}{indent}{unit}{unit}{unit}\"command\": \"{COMMAND}\",{nl}{indent}{unit}{unit}{unit}\"timeout\": 5{nl}{indent}{unit}{unit}}}{nl}{indent}{unit}]{nl}{indent}}}"
+        "{{{matcher}{nl}{indent}{unit}\"hooks\": [{nl}{indent}{unit}{unit}{{{nl}{indent}{unit}{unit}{unit}\"type\": \"command\",{nl}{indent}{unit}{unit}{unit}\"command\": {command},{nl}{indent}{unit}{unit}{unit}\"timeout\": {timeout}{nl}{indent}{unit}{unit}}}{nl}{indent}{unit}]{nl}{indent}}}"
     )
 }
 
 fn hook_update(text: &str) -> Result<Option<String>, String> {
+    session_start_update(text, &BILLET_HOOK)
+}
+
+pub fn session_start_update(text: &str, spec: &HookSpec) -> Result<Option<String>, String> {
     const UNIT: &str = "  ";
     let file_nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let desired = json!({"hooks":[{"type":"command","command":COMMAND,"timeout":5}]});
+    let mut desired =
+        json!({"hooks":[{"type":"command","command":spec.command,"timeout":spec.timeout}]});
+    if let Some(matcher) = spec.matcher {
+        desired["matcher"] = json!(matcher);
+    }
 
     if text.trim().is_empty() {
-        let group = hook_group(file_nl, UNIT, &UNIT.repeat(3), false);
+        let group = hook_group(file_nl, UNIT, &UNIT.repeat(3), false, spec);
         let result = format!(
             "{text}{{{file_nl}{UNIT}\"hooks\": {{{file_nl}{UNIT}{UNIT}\"SessionStart\": [{file_nl}{UNIT}{UNIT}{UNIT}{group}{file_nl}{UNIT}{UNIT}]{file_nl}{UNIT}}}{file_nl}}}{file_nl}"
         );
@@ -328,11 +354,14 @@ fn hook_update(text: &str) -> Result<Option<String>, String> {
             let ind = member_indent(text, &root, "", &unit);
             let inner = format!("{ind}{unit}");
             member = if compact {
-                format!("\"hooks\":{{\"SessionStart\":[{COMPACT_GROUP}]}}")
+                format!(
+                    "\"hooks\":{{\"SessionStart\":[{}]}}",
+                    hook_group("", "", "", true, spec)
+                )
             } else {
                 format!(
                     "\"hooks\": {{{nl}{inner}\"SessionStart\": [{nl}{inner}{unit}{}{nl}{inner}]{nl}{ind}}}",
-                    hook_group(nl, &unit, &format!("{inner}{unit}"), false)
+                    hook_group(nl, &unit, &format!("{inner}{unit}"), false, spec)
                 )
             };
             target = root;
@@ -357,11 +386,11 @@ fn hook_update(text: &str) -> Result<Option<String>, String> {
                         .unwrap_or_else(|| unit.clone());
                     let ind = member_indent(text, &hooks, &hooks_indent, &unit);
                     member = if compact {
-                        format!("\"SessionStart\":[{COMPACT_GROUP}]")
+                        format!("\"SessionStart\":[{}]", hook_group("", "", "", true, spec))
                     } else {
                         format!(
                             "\"SessionStart\": [{nl}{ind}{unit}{}{nl}{ind}]",
-                            hook_group(nl, &unit, &format!("{ind}{unit}"), false)
+                            hook_group(nl, &unit, &format!("{ind}{unit}"), false, spec)
                         )
                     };
                     target = hooks;
@@ -384,12 +413,12 @@ fn hook_update(text: &str) -> Result<Option<String>, String> {
                                     "expected each SessionStart hook to be an object".into()
                                 );
                             }
-                            if item.get("command").and_then(Value::as_str) == Some(COMMAND) {
+                            if item.get("command").and_then(Value::as_str) == Some(spec.command) {
                                 if group != &desired || found {
-                                    return Err(
-                                        "existing Billet SessionStart handler differs or is duplicated; keep just one standard handler"
-                                            .into(),
-                                    );
+                                    return Err(format!(
+                                        "existing SessionStart handler for {} differs or is duplicated; keep just one standard handler",
+                                        spec.command
+                                    ));
                                 }
                                 found = true;
                             }
@@ -420,7 +449,7 @@ fn hook_update(text: &str) -> Result<Option<String>, String> {
                         .and_then(|p| line_indent(text, p))
                         .unwrap_or_else(|| format!("{hooks_indent}{unit}"));
                     let ind = member_indent(text, &array, &start_indent, &unit);
-                    member = hook_group(nl, &unit, &ind, compact);
+                    member = hook_group(nl, &unit, &ind, compact, spec);
                     target = array;
                     parent_indent = start_indent;
                     indent = ind;

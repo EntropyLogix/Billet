@@ -92,7 +92,6 @@ Internal forms, for agents, not for people:
     blt-loop navigate cruise stop [ID...]
                                   navigator: stop the running sessions of
                                   those issues and take them out of the run
-    blt-loop navigate --talk [Nd|all]
     blt-loop navigate make
     blt-loop navigate place DIR
     blt-loop navigate shared DIR
@@ -139,14 +138,17 @@ Internal forms, for agents, not for people:
     blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
     blt-loop navigate rename chapter CHAPTER NEW
     blt-loop navigate rename topic [CHAPTER.]TOPIC NEW
-    blt-loop navigate pause
-    blt-loop navigate resume
-    blt-loop navigate save [INSTRUCTION]
-    blt-loop navigate load [N] [--talk [Nd|all]]
+    blt-loop navigate load [--today | --days N | --day YYYY-MM-DD | --all]
+                                  navigator: the notes and the talk of the
+                                  chosen days in one file to read; no
+                                  option: all days
     blt-loop navigate load --list
+    blt-loop hook compact
+                                  Claude Code SessionStart hook after a
+                                  compaction; prints only in a navigator
+                                  session
 
 When the notes have chapters, give the chapter for each topic and thread.
-While paused, only reads, remove, pause and resume work.
 Each edit changes all its files in one step or none.
 
 Run blt-loop inside the project that holds the Billet registry. In a linked

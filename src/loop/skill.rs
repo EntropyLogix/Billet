@@ -1743,7 +1743,57 @@ fn install(opts: &Options) -> io::Result<u8> {
     for message in &tx.messages {
         emit_line(message)?;
     }
+    if opts.agents.claude
+        && let Some(message) = add_compact_hook(opts)
+    {
+        emit_line(&message)?;
+    }
     Ok(0)
+}
+
+const COMPACT_HOOK: billet::HookSpec = billet::HookSpec {
+    command: "blt-loop hook compact",
+    timeout: 10,
+    matcher: Some("compact"),
+};
+
+fn claude_settings(opts: &Options) -> PathBuf {
+    opts.claude_config
+        .clone()
+        .unwrap_or_else(|| opts.home.join(".claude"))
+        .join("settings.json")
+}
+
+fn add_compact_hook(opts: &Options) -> Option<String> {
+    let path = claude_settings(opts);
+    let kept = |reason: &str| {
+        Some(format!(
+            "compact hook not added to {}: {reason}; the file stays as it is",
+            path.display()
+        ))
+    };
+    let text = match fs::read(&path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(_) => return kept("not UTF-8"),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return kept(&error.to_string()),
+    };
+    let new = match billet::session_start_update(&text, &COMPACT_HOOK) {
+        Ok(Some(new)) => new,
+        Ok(None) => return None,
+        Err(reason) => return kept(&reason),
+    };
+    if let Some(parent) = path.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        return kept(&error.to_string());
+    }
+    match billet::store::atomic_write(&path, new.as_bytes()) {
+        Ok(()) => Some(format!("added compact hook to {}", path.display())),
+        Err(reason) => kept(&reason),
+    }
 }
 
 fn commit_plans(tx: &mut Tx, plans: &[RootPlan]) -> Result<(), CommitError> {

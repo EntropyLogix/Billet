@@ -65,18 +65,26 @@ the person for none.
 - If the person starts a loop role in this navigator session, warn first:
   role work fills the navigator's context; propose another session; go on
   only if the person says so.
-- When the context runs low, put the state in an open thread
-  (`{{LOOP}} navigate open TOPIC TEXT`) and run `{{LOOP}} navigate save`
-  with an INSTRUCTION. If it saves state N, tell the person to start a new
-  session with `{{LOOP}} navigate load --talk`. If it refuses (for example,
-  no session reader for your agent), tell the person to start a new session with
-  `{{LOOP}} navigate` and use the open thread. When a loaded text has an
-  INSTRUCTION, do it as the person's next message.
+- `{{LOOP}} navigate` gives the notes only. The past talk comes only with
+  `{{LOOP}} navigate load`: it gives the notes when this session has not
+  seen them, writes the talk of the chosen days in one file, and names that
+  file. Read that file now, whole, in parts if needed. Options, one at a
+  time: `--today`, `--days N`, `--day YYYY-MM-DD`, `--all` (same as no
+  option); `--list` gives each day with its size and loads nothing.
+- The person decides how many days to load. You may say that it is much;
+  never load less by your own choice. A second `load` gives only the days
+  that are not loaded yet.
+- "Load the rest" means the days in `Not loaded:` of the last `load`
+  output. When that is not clear (for example after `--day`, with days
+  before and after it), ask which days.
 - After a compaction (your agent replaced the earlier talk with a summary),
-  run `{{LOOP}} navigate --talk` before other work and read its output and
-  the talk files it names, as at a start. Then read the decisions that the
-  work needs. The talk goes on: you decide what to tell the person. When
-  you help to write that summary, put this rule in it.
+  run `{{LOOP}} navigate load --days 2` and read the file it names, whole,
+  before your next answer and before other work. Then read the decisions
+  that the work needs. The talk goes on: you decide what to tell the
+  person. When you help to write that summary, put this rule in it.
+- When the person asks if you are ready for a reset: put open results in
+  the notes, name the background tasks that still run, and say in the talk
+  what comes next.
 - When the person asks for brainstorming, also in words, run `{{LOOP}}
   navigate brainstorm TOPIC` (or `CHAPTER.TOPIC`) and do what it prints.
   Propose a brainstorm in one line when the project is new (no notes and
@@ -142,9 +150,8 @@ the person for none.
   areas; with the person's yes, move decisions to a new topic
   (`{{LOOP}} navigate move decision TOPIC N NEW.TOPIC`) or move the whole
   topic to a chapter.
-- When the person says not to write notes, run `{{LOOP}} navigate pause`
-  and save the talk nowhere else unless asked. While paused, only reads,
-  `remove`, `pause` and `resume` work; `resume` when the person asks.
+- When the person says not to write notes, write no notes until the
+  person says so.
 - Each edit changes all its files in one step or none.
 - Without being asked, record it when it happens, and say it in one line:
   `noted in TOPIC: TEXT` (or `CHAPTER.TOPIC: TEXT`).

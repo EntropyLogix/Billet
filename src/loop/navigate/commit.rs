@@ -546,21 +546,6 @@ fn describe(nav: &Nav, paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
             }
         }
     }
-    if changed.contains(b".state.json".as_slice()) {
-        let old = old_file(nav, b".state.json")
-            .as_deref()
-            .and_then(model::parse_meta);
-        let new = new_file(nav, b".state.json")
-            .as_deref()
-            .and_then(model::parse_meta);
-        if let (Some(old), Some(new)) = (old, new) {
-            if old.pause.is_none() && new.pause.is_some() {
-                add_desc(&mut descs, b"Pause notes".to_vec());
-            } else if old.pause.is_some() && new.pause.is_none() {
-                add_desc(&mut descs, b"Resume notes".to_vec());
-            }
-        }
-    }
     let setup = ["index.md", "open.md"].iter().all(|name| {
         changed.contains(name.as_bytes())
             && old_file(nav, name.as_bytes()).is_none()

@@ -1778,7 +1778,6 @@ impl Nav {
             .recover_notes(None)
             .map_err(super::recovery_failed)?;
         let _ = destination_shared;
-        self.check_pause(&project_dir)?;
         let (source_meta_old, mut source_chaps) = load_notebook_all(&source_dir)?;
         let (destination_meta_old, mut destination_chaps) = load_notebook_all(&destination_dir)?;
         let mut source_meta = source_meta_old.clone();
@@ -2056,7 +2055,6 @@ impl Nav {
             .recover_notes(None)
             .map_err(super::recovery_failed)?;
         let _ = destination_shared;
-        self.check_pause(&project_dir)?;
         let (source_meta_old, mut source_chaps) = load_notebook_all(&source_dir)?;
         let (destination_meta_old, destination_chaps) = load_notebook_all(&destination_dir)?;
         let mut source_meta = source_meta_old.clone();
@@ -2355,43 +2353,6 @@ impl Nav {
         }
         self.dir = project_dir;
         self.shared = false;
-        self.git();
-        Ok(())
-    }
-
-    pub(super) fn pause(&mut self) -> R<()> {
-        self.need_dir()?;
-        let mut meta = self.numbering()?;
-        if let Some(since) = &meta.pause {
-            self.emit(&cat(&[
-                b"Notes are already paused since ",
-                since.as_bytes(),
-                b"\n",
-            ]));
-            return Ok(());
-        }
-        meta.pause = Some(billet::clock::now_iso());
-        let since = meta.pause.clone().unwrap();
-        let mut batch = Batch::new();
-        self.stage_meta(&mut batch, &meta);
-        self.commit(&batch)?;
-        self.emit(&cat(&[b"Notes paused since ", since.as_bytes(), b"\n"]));
-        self.git();
-        Ok(())
-    }
-
-    pub(super) fn resume(&mut self) -> R<()> {
-        self.need_dir()?;
-        let mut meta = self.numbering()?;
-        if meta.pause.is_none() {
-            self.emit(b"Notes are not paused\n");
-            return Ok(());
-        }
-        meta.pause = None;
-        let mut batch = Batch::new();
-        self.stage_meta(&mut batch, &meta);
-        self.commit(&batch)?;
-        self.emit(b"Notes resumed\n");
         self.git();
         Ok(())
     }

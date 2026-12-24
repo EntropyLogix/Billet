@@ -133,7 +133,6 @@ pub(super) struct Meta {
     pub chain: BTreeMap<u64, u64>,
     pub thread_high: BTreeMap<String, u64>,
     pub retired: BTreeSet<String>,
-    pub pause: Option<String>,
     pub thread_ids: BTreeMap<String, String>,
 }
 
@@ -144,7 +143,6 @@ impl Meta {
             && self.chain == other.chain
             && self.thread_high == other.thread_high
             && self.retired == other.retired
-            && self.pause == other.pause
             && self.thread_ids == other.thread_ids
     }
 
@@ -897,7 +895,6 @@ pub(super) fn meta_bytes(meta: &Meta) -> Vec<u8> {
         "retired".to_string(),
         Value::Array(meta.retired.iter().map(|name| json!(name)).collect()),
     );
-    out.insert("pause".to_string(), json!(meta.pause));
     out.insert("thread_ids".to_string(), json!(meta.thread_ids));
     let mut bytes = serde_json::to_vec_pretty(&Value::Object(out)).expect("meta is serializable");
     bytes.push(b'\n');
@@ -911,7 +908,9 @@ fn as_u64(value: Option<&serde_json::Value>) -> Option<u64> {
 pub(super) fn parse_meta(bytes: &[u8]) -> Option<Meta> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let obj = value.as_object()?;
-    if obj.len() != 7 + usize::from(obj.contains_key("thread_ids")) {
+    if obj.len()
+        != 6 + usize::from(obj.contains_key("thread_ids")) + usize::from(obj.contains_key("pause"))
+    {
         return None;
     }
     if as_u64(obj.get("version"))? != 1 {
@@ -949,11 +948,6 @@ pub(super) fn parse_meta(bytes: &[u8]) -> Option<Meta> {
         .iter()
         .map(|v| v.as_str().map(str::to_string))
         .collect::<Option<BTreeSet<String>>>()?;
-    let pause = match obj.get("pause")? {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(text) => Some(text.clone()),
-        _ => return None,
-    };
     let thread_ids = match obj.get("thread_ids") {
         None => BTreeMap::new(),
         Some(v) => v
@@ -969,7 +963,6 @@ pub(super) fn parse_meta(bytes: &[u8]) -> Option<Meta> {
         chain,
         thread_high,
         retired,
-        pause,
         thread_ids,
     })
 }

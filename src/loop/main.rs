@@ -211,6 +211,9 @@ fn run() -> io::Result<u8> {
     {
         return skill::run(&args[1..]);
     }
+    if args.first().is_some_and(|arg| arg == "hook") {
+        return navigate::hook::run(&args[1..]);
+    }
     let self_path = match self_path() {
         Ok(path) => path,
         Err(_) => return Ok(2),

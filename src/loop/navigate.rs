@@ -3,9 +3,11 @@ mod brainstorm;
 pub(crate) mod channel;
 mod commit;
 mod edits;
+pub(crate) mod hook;
+mod load;
 mod model;
-mod save;
 mod talk;
+mod transcripts;
 mod views;
 
 use crate::config::{self, ChannelSetting, LoopFile, ProjectConfig, SharedNotes};
@@ -242,8 +244,8 @@ fn route_request(raw_bytes: &[Vec<u8>]) -> Route {
     };
     let rest = &raw_bytes[1..];
     match first {
-        b"make" | b"place" | b"commit" | b"pause" | b"resume" | b"save" | b"load" | b"shared"
-        | b"channel" | b"listen" | b"talk" | b"say" | b"inbox" | b"cruise" => Route::Project,
+        b"make" | b"place" | b"commit" | b"load" | b"shared" | b"channel" | b"listen" | b"talk"
+        | b"say" | b"inbox" | b"cruise" => Route::Project,
         b"find" => {
             let Some(word) = rest.first() else {
                 return Route::Project;
@@ -748,7 +750,6 @@ struct Nav {
     meta: Option<Meta>,
     shared: bool,
     quiet: bool,
-    talk: Option<Option<talk::TalkOption>>,
 }
 
 fn not_made(path: &[u8], nav: &Nav) -> u8 {
@@ -1355,25 +1356,6 @@ impl Nav {
             return Err(deny(&[
                 &cat(&[b"topic ", &label, b" is closed."]),
                 &self.next(&cat(&[b"reopen topic ", &label])),
-            ]));
-        }
-        Ok(())
-    }
-
-    fn check_pause(&self, dir: &[u8]) -> R<()> {
-        if let Some(since) = model::read_meta(dir)
-            .map_err(|path| self.foreign(&path))?
-            .and_then(|meta| meta.pause)
-        {
-            return Err(deny(&[
-                &cat(&[
-                    b"notes in ",
-                    &self.show(dir),
-                    b" are paused since ",
-                    since.as_bytes(),
-                    b".",
-                ]),
-                &self.next(b"resume"),
             ]));
         }
         Ok(())
@@ -2057,7 +2039,6 @@ impl Nav {
         if self.settings_stale() || !source.current_dir() {
             return Ok(Setup::Retry);
         }
-        self.check_pause(&self.dir)?;
         self.text(arg, b"DIR")?;
         let arg = &slashes(arg);
         let cannot = || {
@@ -2132,7 +2113,6 @@ impl Nav {
         if self.settings_stale() || !notes.current_dir() {
             return Ok(Setup::Retry);
         }
-        self.check_pause(&self.dir)?;
         let mut batch = Batch::new();
         let line = self.setup(&mut batch)?;
         batch.mkdir_p(
@@ -2286,13 +2266,11 @@ impl Nav {
     }
 
     fn start(&mut self) -> R<()> {
-        let talk = self.talk_before(false)?;
+        self.register_start();
         self.print_start()?;
-        if let Some(talk) = talk {
-            self.emit(talk.as_bytes());
-        }
-        if let Some(id) = save::current_session_id() {
-            save::mark_start(&self.root_path, &id);
+        self.mark_notes_seen();
+        if let Some(id) = transcripts::current_session_id() {
+            transcripts::mark_start(&self.root_path, &id);
         }
         Ok(())
     }
@@ -2641,17 +2619,6 @@ impl Nav {
         {
             out.extend_from_slice(&self.shared_not_set_line());
         }
-        if self.state == State::Ready
-            && let Some(since) = self.meta.as_ref().and_then(|meta| meta.pause.as_ref())
-        {
-            out.extend_from_slice(&cat(&[
-                b"Paused: since ",
-                since.as_bytes(),
-                b" (end with ",
-                &self.loop_name,
-                b" navigate resume)\n",
-            ]));
-        }
         if self
             .chapters
             .iter()
@@ -2764,20 +2731,6 @@ impl Nav {
             self.status_line();
         }
         Ok(())
-    }
-
-    fn talk_option(&self, load: bool) -> Option<talk::TalkOption> {
-        let setting = || {
-            self.loop_file
-                .navigator_load_talk(&self.root)
-                .and_then(|value| talk::parse_option(value.as_bytes()))
-        };
-        match self.talk {
-            Some(Some(option)) => Some(option),
-            Some(None) => Some(setting().unwrap_or(talk::TalkOption::Days(1))),
-            None if load => setting(),
-            None => None,
-        }
     }
 
     fn commit_command(&mut self) -> R<()> {
@@ -3057,7 +3010,6 @@ fn load_nav(
         meta: None,
         shared: false,
         quiet: false,
-        talk: None,
     };
     let entry = nav
         .loop_file
@@ -3110,46 +3062,7 @@ fn load_nav(
 }
 
 fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
-    let input: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
-    let mut raw_bytes: Vec<Vec<u8>> = Vec::new();
-    let mut talk_value = None;
-    let mut words = input.iter().peekable();
-    while let Some(word) = words.next() {
-        let here = raw_bytes.first().is_none_or(|first| first == b"load");
-        if word != b"--talk" || !here {
-            raw_bytes.push(word.clone());
-            continue;
-        }
-        if talk_value.is_some() {
-            return Err(deny(&[b"--talk is given two times.", USAGE]));
-        }
-        let value = words.next_if(|next| !next.starts_with(b"--"));
-        talk_value = Some(match value {
-            Some(value) => Some(talk::parse_option(value).ok_or_else(|| {
-                deny(&[
-                    &cat(&[
-                        b"unknown --talk value ",
-                        value,
-                        b"; use Nd (N 1 or more) or all.",
-                    ]),
-                    USAGE,
-                ])
-            })?),
-            None => None,
-        });
-    }
-    if talk_value.is_some() && raw_bytes.first().is_some_and(|first| first != b"load") {
-        return Err(deny(&[
-            b"--talk works only with navigate and navigate load.",
-            USAGE,
-        ]));
-    }
-    if talk_value.is_some() && raw_bytes.iter().any(|word| word == b"--list") {
-        return Err(deny(&[
-            b"--talk does not work with navigate load --list.",
-            USAGE,
-        ]));
-    }
+    let raw_bytes: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
     let here = issue::working_dir_and_tools()?;
     let (root_path, blt_dir) = issue::locate(&here)?;
     if let Some((first, rest)) = raw_bytes.split_first()
@@ -3189,7 +3102,6 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         }
     }
     let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
-    nav.talk = talk_value;
     let channel_command = raw_bytes
         .first()
         .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox"));
@@ -3236,22 +3148,12 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     }
     let bytes: Vec<&[u8]> = routed.iter().map(Vec::as_slice).collect();
     nav.shown = nav.show(&nav.dir);
-    const BLOCKED: &[&[u8]] = &[
-        b"make", b"chapter", b"use", b"topic", b"decide", b"open", b"done", b"move", b"rename",
-        b"close", b"reopen",
-    ];
     let is_cross = cross_topic.is_some() || cross_chapter.is_some();
     nav.settings = None;
     if !channel_command && !is_cross {
         let scope = Scope::notes(&nav.dir, None).map_err(lock_failed)?;
         scope.recover_notes(None).map_err(recovery_failed)?;
         nav.scope = Some(scope);
-        if !nav.shared
-            && let Some((&first, _)) = bytes.split_first()
-            && BLOCKED.contains(&first)
-        {
-            nav.check_pause(&nav.dir)?;
-        }
     }
     if let Some((from, to, from_shared, to_shared)) = cross_topic {
         return nav.move_cross_topic(&from, &to, from_shared, to_shared);
@@ -3380,21 +3282,14 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"move" if matches!(rest, [from, _] if *from != b"thread" && *from != b"decision") => {
             nav.move_topic(rest[0], rest[1])
         }
-        b"pause" if rest.is_empty() => nav.pause(),
-        b"resume" if rest.is_empty() => nav.resume(),
-        b"save" if rest.is_empty() => nav.save_state(None),
-        b"save" => {
-            let instruction = joined(rest);
-            nav.save_state(Some(&instruction))
-        }
-        b"load" => match rest {
-            [] => nav.load_state(None),
-            [b"--list"] => nav.load_list(),
-            [arg] => nav.load_state(Some(arg)),
-            _ => usage(),
+        b"load" => match load::parse_choice(rest) {
+            Some(choice) => nav.load(choice, rest),
+            None => Err(deny(&[crate::help::usage_for(&[b"navigate", b"load"])
+                .unwrap_or_default()
+                .as_bytes()])),
         },
         b"make" | b"place" | b"commit" | b"chapter" | b"use" | b"topic" | b"decide" | b"open"
-        | b"done" | b"show" | b"move" | b"pause" | b"resume" => usage(),
+        | b"done" | b"show" | b"move" => usage(),
         _ => Err(deny(&[
             &cat(&[b"unknown navigator command: ", first]),
             USAGE,
@@ -3444,7 +3339,6 @@ mod tests {
             meta: None,
             shared: false,
             quiet: false,
-            talk: None,
         }
     }
 

@@ -1,15 +1,9 @@
-use super::save;
+use super::transcripts;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TalkOption {
-    Days(usize),
-    All,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Session {
@@ -19,12 +13,16 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         format!("{}:{}", self.agent, self.sid)
     }
 
+    pub(crate) fn file_name(&self) -> String {
+        format!("{}-{}", self.agent, safe_name(&self.sid))
+    }
+
     fn file_end(&self) -> String {
-        format!("-{}-{}.md", self.agent, safe_name(&self.sid))
+        format!("-{}.md", self.file_name())
     }
 }
 
@@ -36,11 +34,25 @@ pub(crate) enum Status {
     Unreadable(String),
 }
 
+pub(crate) struct Refresh {
+    pub(crate) status: Vec<Status>,
+    pub(crate) write_errors: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Person,
+    Navigator(Option<&'static str>),
+    Work,
+    Note,
+    Other,
+}
+
 struct Entry {
     epoch: Option<i64>,
     line: usize,
     part: usize,
-    speaker: &'static str,
+    kind: Kind,
     text: String,
 }
 
@@ -50,22 +62,70 @@ struct Reader {
     line: usize,
     part: usize,
     epoch: Option<i64>,
+    turn: Option<&'static str>,
+    running: bool,
     questions: HashMap<String, Vec<String>>,
 }
 
+const NOTE_LIMIT: usize = 2_000;
+
 impl Reader {
-    fn add(&mut self, speaker: &'static str, text: String) {
-        if text.trim().is_empty() {
-            return;
-        }
+    fn push(&mut self, kind: Kind, text: String) {
         self.part += 1;
         self.entries.push(Entry {
             epoch: self.epoch,
             line: self.line,
             part: self.part,
-            speaker,
+            kind,
             text,
         });
+    }
+
+    fn person(&mut self, text: String) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.turn = None;
+        self.running = true;
+        self.push(Kind::Person, text);
+    }
+
+    fn navigator(&mut self, text: String) {
+        if !text.trim().is_empty() {
+            self.push(Kind::Navigator(self.turn), text);
+        }
+    }
+
+    fn work(&mut self, text: String) {
+        if !text.trim().is_empty() {
+            self.push(Kind::Work, text);
+        }
+    }
+
+    fn note(&mut self, text: &str) {
+        if !text.trim().is_empty() && text.chars().count() <= NOTE_LIMIT {
+            self.push(Kind::Note, text.to_string());
+        }
+    }
+
+    fn start_turn(&mut self, kind: &'static str) {
+        self.turn = Some(kind);
+        self.running = true;
+    }
+
+    fn person_turn(&mut self) {
+        self.turn = None;
+        self.running = true;
+    }
+
+    fn queued_notice(&mut self, kind: &'static str) {
+        if !self.running {
+            self.start_turn(kind);
+        }
+    }
+
+    fn end_turn(&mut self) {
+        self.running = false;
     }
 }
 
@@ -103,18 +163,6 @@ const FILE_KEYS: &[&str] = &[
     "TargetFile",
 ];
 
-pub(crate) fn parse_option(raw: &[u8]) -> Option<TalkOption> {
-    if raw == b"all" {
-        return Some(TalkOption::All);
-    }
-    let digits = raw.strip_suffix(b"d")?;
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let count = std::str::from_utf8(digits).ok()?.parse::<usize>().ok()?;
-    (count > 0).then_some(TalkOption::Days(count))
-}
-
 fn safe_name(text: &str) -> String {
     text.chars()
         .map(|ch| {
@@ -127,7 +175,7 @@ fn safe_name(text: &str) -> String {
         .collect()
 }
 
-fn private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -137,7 +185,7 @@ fn private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_private(path: &Path, text: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, text: &[u8]) -> io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.tmp.{}", std::process::id()));
     let mut options = fs::OpenOptions::new();
@@ -242,11 +290,11 @@ pub(crate) fn register(dir: &Path, current: &Session) -> io::Result<()> {
     write_private(&dir.join("sessions"), &text)
 }
 
-fn transcript(session: &Session) -> Option<PathBuf> {
+pub(crate) fn transcript(session: &Session) -> Option<PathBuf> {
     let path = if session.path.is_file() {
         session.path.clone()
     } else {
-        save::find_transcript(&session.agent, Some(&session.sid))?
+        transcripts::find_transcript(&session.agent, Some(&session.sid))?
     };
     let full = path.with_file_name("transcript_full.jsonl");
     Some(if session.agent == "agy" && full.is_file() {
@@ -256,55 +304,96 @@ fn transcript(session: &Session) -> Option<PathBuf> {
     })
 }
 
-pub(crate) fn refresh(dir: &Path, sessions: &[Session]) -> io::Result<Vec<Status>> {
+pub(crate) fn has_reader(agent: &str) -> bool {
+    matches!(agent, "claude" | "codex" | "agy")
+}
+
+pub(crate) fn refresh(dir: &Path, sessions: &[Session]) -> Refresh {
     let talks = dir.join("talks");
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut out = Refresh {
+        status: Vec::new(),
+        write_errors: Vec::new(),
+    };
+    let mut talks_ready = None;
     for session in sessions {
-        if !matches!(session.agent.as_str(), "claude" | "codex" | "agy") {
-            out.push(Status::NoReader);
+        if !has_reader(&session.agent) {
+            out.status.push(Status::NoReader);
             continue;
         }
         let Some(path) = transcript(session) else {
-            out.push(Status::Missing);
+            out.status.push(Status::Missing);
             continue;
         };
         let entries = match read(&path, &session.agent, &mut seen) {
             Ok(entries) => entries,
             Err(error) => {
-                out.push(Status::Unreadable(format!("{}: {error}", path.display())));
+                out.status
+                    .push(Status::Unreadable(format!("{}: {error}", path.display())));
                 continue;
             }
         };
-        private_dir(&talks)?;
+        out.status.push(Status::Written);
+        let ready =
+            talks_ready.get_or_insert_with(|| private_dir(&talks).map_err(|e| e.to_string()));
+        if let Err(error) = ready {
+            let line = format!("cannot write {}: {error}", talks.display());
+            if !out.write_errors.contains(&line) {
+                out.write_errors.push(line);
+            }
+            continue;
+        }
         let fallback = fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |time| time.as_secs() as i64);
-        for (day, text) in days(entries, fallback) {
-            write_private(
-                &talks.join(format!("{day}{}", session.file_end())),
-                text.as_bytes(),
-            )?;
+        let header = format!(
+            "Agent: {}\nSession: {}\nTranscript: {}\n",
+            session.agent,
+            session.sid,
+            path.display()
+        );
+        for (day, text) in days(entries, fallback, &header) {
+            let file = talks.join(format!("{day}{}", session.file_end()));
+            let text = match fs::read_to_string(&file) {
+                Ok(old) => with_old_words(&old, &text),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => text,
+                Err(error) => {
+                    out.write_errors.push(format!(
+                        "cannot write {}: cannot read the old file: {error}",
+                        file.display()
+                    ));
+                    continue;
+                }
+            };
+            if let Err(error) = write_private(&file, text.as_bytes()) {
+                out.write_errors
+                    .push(format!("cannot write {}: {error}", file.display()));
+            }
         }
-        out.push(Status::Written);
     }
-    Ok(out)
+    out
 }
 
-fn read(path: &Path, agent: &str, seen: &mut HashSet<String>) -> io::Result<Vec<Entry>> {
-    let mut reader = Reader::default();
+fn records(path: &Path, mut each: impl FnMut(usize, Value)) -> io::Result<()> {
     for (index, raw) in BufReader::new(fs::File::open(path)?)
         .split(b'\n')
         .enumerate()
     {
         let raw = raw?;
-        let Ok(record) = serde_json::from_slice::<Value>(&raw) else {
-            continue;
-        };
+        if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
+            each(index, record);
+        }
+    }
+    Ok(())
+}
+
+fn read(path: &Path, agent: &str, seen: &mut HashSet<String>) -> io::Result<Vec<Entry>> {
+    let mut reader = Reader::default();
+    records(path, |index, record| {
         if record["isSidechain"] == true {
-            continue;
+            return;
         }
         if let Some(id) = record["uuid"]
             .as_str()
@@ -312,7 +401,7 @@ fn read(path: &Path, agent: &str, seen: &mut HashSet<String>) -> io::Result<Vec<
             .filter(|id| !id.is_empty())
             && !seen.insert(format!("{agent}:{id}"))
         {
-            continue;
+            return;
         }
         reader.line = index;
         reader.part = 0;
@@ -325,8 +414,22 @@ fn read(path: &Path, agent: &str, seen: &mut HashSet<String>) -> io::Result<Vec<
             "codex" => codex(&record, &mut reader),
             _ => agy(&record, &mut reader),
         }
-    }
+    })?;
     Ok(reader.entries)
+}
+
+pub(crate) fn compactions(agent: &str, path: &Path) -> usize {
+    let mut count = 0;
+    let _ = records(path, |_, record| {
+        let found = match agent {
+            "claude" => record["type"] == "system" && record["subtype"] == "compact_boundary",
+            "codex" => record["type"] == "compacted",
+            "agy" => record["type"] == "CHECKPOINT",
+            _ => false,
+        };
+        count += usize::from(found);
+    });
+    count
 }
 
 fn only_blocks(text: &str, names: &[&str]) -> bool {
@@ -364,19 +467,16 @@ fn codex_text(text: &str) -> String {
     text.to_string()
 }
 
-fn person_blocks(value: &Value, filter: fn(&str) -> String) -> String {
+fn texts(value: &Value) -> Vec<&str> {
     if let Some(text) = value.as_str() {
-        return filter(text);
+        return vec![text];
     }
     value
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|block| block["text"].as_str())
-        .map(filter)
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 fn wrapped<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
@@ -496,29 +596,95 @@ fn answers_in_order(answers: &Value, order: &[String]) -> String {
     out.join("\n")
 }
 
+fn origin_turn(kind: &str) -> Option<&'static str> {
+    match kind {
+        "human" | "" => None,
+        "task-notification" => Some("task"),
+        "peer" | "channel" => Some("channel"),
+        _ => Some("other"),
+    }
+}
+
+fn notice_turn(text: &str) -> Option<&'static str> {
+    if only_blocks(text, &["task-notification"]) {
+        Some("task")
+    } else if only_blocks(text, &["channel"]) {
+        Some("channel")
+    } else {
+        None
+    }
+}
+
+fn queued_notice_turn(item: &Value) -> Option<&'static str> {
+    if item["commandMode"] == "task-notification" {
+        return Some("task");
+    }
+    let prompt = &item["prompt"];
+    let only_text = prompt
+        .as_array()
+        .is_none_or(|blocks| blocks.iter().all(|block| block["type"] == "text"));
+    let kinds: Vec<_> = texts(prompt).into_iter().map(notice_turn).collect();
+    match kinds.first() {
+        Some(Some(kind)) if only_text && kinds.iter().all(Option::is_some) => Some(kind),
+        _ => None,
+    }
+}
+
+fn claude_user_text(text: &str, out: &mut Reader) {
+    match notice_turn(text) {
+        Some(kind) => out.start_turn(kind),
+        None => out.person(claude_text(text)),
+    }
+}
+
 fn claude(record: &Value, out: &mut Reader) {
+    let origin = record["origin"]["kind"].as_str().and_then(origin_turn);
     match record["type"].as_str().unwrap_or("") {
         "attachment" => {
             let item = &record["attachment"];
-            if item["type"] == "queued_command"
-                && item["commandMode"] != "task-notification"
-                && item["isMeta"] != true
-            {
-                out.add("person", person_blocks(&item["prompt"], claude_text));
+            if item["type"] != "queued_command" || item["isMeta"] == true {
+                return;
+            }
+            if let Some(kind) = queued_notice_turn(item) {
+                out.queued_notice(kind);
+                return;
+            }
+            out.person_turn();
+            for text in texts(&item["prompt"]) {
+                if notice_turn(text).is_none() {
+                    out.person(claude_text(text));
+                }
             }
         }
-        "user" if record["isMeta"] != true && record["isCompactSummary"] != true => {
+        "system" if record["subtype"] == "turn_duration" => out.end_turn(),
+        "user" if record["isMeta"] == true || record["isCompactSummary"] == true => {
+            if let Some(kind) = origin {
+                out.start_turn(kind);
+            }
+        }
+        "user" => {
+            if let Some(kind) = origin {
+                out.start_turn(kind);
+                return;
+            }
             let content = &record["message"]["content"];
+            let tool_result = content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|block| block["type"] == "tool_result");
+            if !tool_result {
+                out.person_turn();
+            }
             if let Some(text) = content.as_str() {
-                out.add("person", claude_text(text));
+                claude_user_text(text, out);
             }
             let mut answered = false;
             for block in content.as_array().into_iter().flatten() {
                 match block["type"].as_str() {
-                    Some("text") => out.add(
-                        "person",
-                        claude_text(block["text"].as_str().unwrap_or_default()),
-                    ),
+                    Some("text") => {
+                        claude_user_text(block["text"].as_str().unwrap_or_default(), out)
+                    }
                     Some("tool_result") if !answered => {
                         answered = true;
                         let result = &record["toolUseResult"];
@@ -528,7 +694,7 @@ fn claude(record: &Value, out: &mut Reader) {
                             .flatten()
                             .filter_map(|item| item["question"].as_str().map(str::to_string))
                             .collect();
-                        out.add("person", answers_in_order(&result["answers"], &order));
+                        out.person(answers_in_order(&result["answers"], &order));
                     }
                     _ => {}
                 }
@@ -537,19 +703,19 @@ fn claude(record: &Value, out: &mut Reader) {
         "assistant" => {
             let content = &record["message"]["content"];
             if let Some(text) = content.as_str() {
-                out.add("navigator", text.to_string());
+                out.navigator(text.to_string());
             }
             for block in content.as_array().into_iter().flatten() {
                 let name = block["name"].as_str().unwrap_or("tool");
                 match block["type"].as_str() {
-                    Some("text") => out.add(
-                        "navigator",
-                        block["text"].as_str().unwrap_or_default().to_string(),
-                    ),
-                    Some("tool_use") if name == "AskUserQuestion" => {
-                        out.add("navigator", question_text(&block["input"]["questions"]))
+                    Some("text") => {
+                        out.navigator(block["text"].as_str().unwrap_or_default().to_string())
                     }
-                    Some("tool_use") => out.add("work", work_line(name, &block["input"])),
+                    Some("thinking") => out.note(block["thinking"].as_str().unwrap_or_default()),
+                    Some("tool_use") if name == "AskUserQuestion" => {
+                        out.navigator(question_text(&block["input"]["questions"]))
+                    }
+                    Some("tool_use") => out.work(work_line(name, &block["input"])),
                     _ => {}
                 }
             }
@@ -574,13 +740,23 @@ fn codex(record: &Value, out: &mut Reader) {
     let call = payload["call_id"].as_str().unwrap_or_default().to_string();
     match payload["type"].as_str().unwrap_or("") {
         "message" => match payload["role"].as_str() {
-            Some("user") => out.add("person", person_blocks(&payload["content"], codex_text)),
-            Some("assistant") => out.add(
-                "navigator",
-                person_blocks(&payload["content"], str::to_string),
-            ),
+            Some("user") => {
+                for text in texts(&payload["content"]) {
+                    out.person(codex_text(text));
+                }
+            }
+            Some("assistant") => {
+                for text in texts(&payload["content"]) {
+                    out.navigator(text.to_string());
+                }
+            }
             _ => {}
         },
+        "reasoning" => {
+            for text in texts(&payload["summary"]) {
+                out.note(text);
+            }
+        }
         "function_call" | "custom_tool_call" => {
             let name = payload["name"].as_str().unwrap_or("tool");
             let input = if payload["arguments"].is_null() {
@@ -596,15 +772,15 @@ fn codex(record: &Value, out: &mut Reader) {
                     .filter_map(|item| item["id"].as_str().map(str::to_string))
                     .collect();
                 out.questions.insert(call, ids);
-                out.add("navigator", question_text(&input["questions"]));
+                out.navigator(question_text(&input["questions"]));
             } else {
-                out.add("work", work_line(name, &input));
+                out.work(work_line(name, &input));
             }
         }
         "function_call_output" | "custom_tool_call_output" => {
             if let Some(order) = out.questions.remove(&call) {
                 let output = parsed(&payload["output"]);
-                out.add("person", answers_in_order(&output["answers"], &order));
+                out.person(answers_in_order(&output["answers"], &order));
             }
         }
         _ => {}
@@ -633,13 +809,14 @@ fn agy(record: &Value, out: &mut Reader) {
     let content = record["content"].as_str().unwrap_or_default();
     match record["type"].as_str().unwrap_or("") {
         "USER_INPUT" => {
-            out.add("person", agy_request(content).to_string());
+            out.person(agy_request(content).to_string());
         }
         "PLANNER_RESPONSE" => {
-            out.add("navigator", content.to_string());
+            out.note(record["thinking"].as_str().unwrap_or_default());
+            out.navigator(content.to_string());
             for call in record["tool_calls"].as_array().into_iter().flatten() {
                 let name = call["name"].as_str().unwrap_or("tool");
-                out.add("work", work_line(name, &parsed(&call["args"])));
+                out.work(work_line(name, &parsed(&call["args"])));
             }
         }
         _ => {}
@@ -759,7 +936,39 @@ fn utc(epoch: i64) -> (String, String) {
     )
 }
 
-fn days(mut entries: Vec<Entry>, fallback: i64) -> Vec<(String, String)> {
+fn kind_name(kind: Kind) -> String {
+    match kind {
+        Kind::Person => "person".to_string(),
+        Kind::Navigator(None) => "navigator".to_string(),
+        Kind::Navigator(Some(turn)) => format!("navigator, turn: {turn}"),
+        Kind::Note => "note".to_string(),
+        Kind::Work | Kind::Other => "work".to_string(),
+    }
+}
+
+fn heading_line(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    bytes.len() >= 9
+        && bytes.starts_with(b"## ")
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit()
+        && bytes[5] == b':'
+        && bytes[6].is_ascii_digit()
+        && bytes[7].is_ascii_digit()
+        && bytes[8] == b' '
+}
+
+pub(crate) fn part_text(time: &str, kind: Kind, text: &str) -> String {
+    let name = kind_name(kind);
+    if text.split('\n').any(heading_line) {
+        let lines = text.split('\n').count();
+        format!("## {time} {name}, lines: {lines}\n{text}\n")
+    } else {
+        format!("## {time} {name}\n{text}\n")
+    }
+}
+
+fn sorted(mut entries: Vec<Entry>, fallback: i64) -> Vec<Entry> {
     let mut last = entries
         .iter()
         .find_map(|entry| entry.epoch)
@@ -768,41 +977,226 @@ fn days(mut entries: Vec<Entry>, fallback: i64) -> Vec<(String, String)> {
         last = *entry.epoch.get_or_insert(last);
     }
     entries.sort_by_key(|entry| (entry.epoch, entry.line, entry.part));
+    entries
+}
+
+fn days(entries: Vec<Entry>, fallback: i64, header: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut in_work = false;
-    for entry in entries {
+    for entry in sorted(entries, fallback) {
         let (day, time) = local(entry.epoch.unwrap_or(fallback));
         if out.last().is_none_or(|(last, _)| *last != day) {
-            out.push((day.clone(), format!("# {day}\n")));
+            out.push((day.clone(), format!("# {day}\n{header}")));
             in_work = false;
         }
         let Some((_, text)) = out.last_mut() else {
             continue;
         };
-        if entry.speaker == "work" && in_work {
+        if entry.kind == Kind::Work && in_work {
             text.pop();
             text.push_str(&format!("; {}\n", entry.text));
-        } else if entry.speaker == "work" {
+        } else if entry.kind == Kind::Work {
             text.push_str(&format!("\n## {time} work: {}\n", entry.text));
         } else {
-            text.push_str(&format!("\n## {time} {}\n{}\n", entry.speaker, entry.text));
+            text.push('\n');
+            text.push_str(&part_text(&time, entry.kind, &entry.text));
         }
-        in_work = entry.speaker == "work";
+        in_work = entry.kind == Kind::Work;
     }
     out
 }
 
-struct DayFile {
-    day: String,
-    first: String,
-    sid: String,
-    key: String,
-    path: PathBuf,
-    bytes: usize,
-    lines: usize,
+fn words_of<'a>(part: &Part<'a>) -> Option<(bool, &'a str)> {
+    let words = part.raw.split_once('\n').map_or("", |(_, words)| words);
+    match part.kind {
+        Kind::Person => Some((true, words)),
+        Kind::Navigator(_) => Some((false, words)),
+        _ => None,
+    }
 }
 
-fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
+fn with_old_words(old: &str, new: &str) -> String {
+    let fresh = parse(new);
+    let mut counts: HashMap<(bool, &str), usize> = HashMap::new();
+    for key in fresh.parts.iter().filter_map(words_of) {
+        *counts.entry(key).or_default() += 1;
+    }
+    let old = parse(old);
+    let sure_borders = old.header.iter().any(|line| line.starts_with("Agent: "));
+    let in_fresh = |words: &str| {
+        fresh
+            .parts
+            .iter()
+            .filter_map(words_of)
+            .any(|(_, fresh_words)| fresh_words.contains(words))
+    };
+    let mut lost: Vec<(usize, &str)> = Vec::new();
+    for part in old.parts {
+        let Some(key) = words_of(&part) else {
+            continue;
+        };
+        match counts.get_mut(&key) {
+            Some(count) if *count > 0 => *count -= 1,
+            _ if !sure_borders && in_fresh(key.1) => {}
+            _ => {
+                let place = fresh
+                    .parts
+                    .iter()
+                    .position(|item| item.time > part.time)
+                    .unwrap_or(fresh.parts.len());
+                lost.push((place, part.raw));
+            }
+        }
+    }
+    if lost.is_empty() {
+        return new.to_string();
+    }
+    let starts: Vec<usize> = fresh
+        .parts
+        .iter()
+        .map(|part| part.raw.as_ptr() as usize - new.as_ptr() as usize)
+        .collect();
+    let mut out = String::new();
+    let mut from = 0;
+    for (index, start) in starts.iter().chain([&new.len()]).enumerate() {
+        out.push_str(&new[from..*start]);
+        from = *start;
+        for (_, raw) in lost.iter().filter(|(place, _)| *place == index) {
+            if index == starts.len() {
+                out.push('\n');
+            }
+            out.push_str(raw);
+            if !raw.ends_with('\n') {
+                out.push('\n');
+            }
+            if index < starts.len() {
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+pub(crate) struct Exchange {
+    pub(crate) time: String,
+    pub(crate) kind: Kind,
+    pub(crate) text: String,
+}
+
+pub(crate) fn exchanges(path: &Path) -> io::Result<Vec<Exchange>> {
+    let entries = read(path, "claude", &mut HashSet::new())?;
+    Ok(sorted(entries, 0)
+        .into_iter()
+        .filter(|entry| matches!(entry.kind, Kind::Person | Kind::Navigator(None)))
+        .map(|entry| Exchange {
+            time: local(entry.epoch.unwrap_or(0)).1,
+            kind: entry.kind,
+            text: entry.text,
+        })
+        .collect())
+}
+
+pub(crate) struct Part<'a> {
+    pub(crate) time: &'a str,
+    pub(crate) kind: Kind,
+    pub(crate) raw: &'a str,
+}
+
+pub(crate) struct Parsed<'a> {
+    pub(crate) header: Vec<&'a str>,
+    pub(crate) parts: Vec<Part<'a>>,
+}
+
+fn heading_of(line: &str) -> (&str, Kind, Option<usize>) {
+    let line = line.trim_end_matches('\n');
+    let time = &line[3..8];
+    let rest = &line[9..];
+    if rest == "work" || rest.starts_with("work: ") {
+        return (time, Kind::Work, None);
+    }
+    let (name, count) = match rest.rsplit_once(", lines: ") {
+        Some((name, digits))
+            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            (name, digits.parse().ok())
+        }
+        _ => (rest, None),
+    };
+    let kind = match name {
+        "person" => Kind::Person,
+        "navigator" => Kind::Navigator(None),
+        "navigator, turn: task" => Kind::Navigator(Some("task")),
+        "navigator, turn: channel" => Kind::Navigator(Some("channel")),
+        name if name.starts_with("navigator, turn: ") => Kind::Navigator(Some("other")),
+        "note" => Kind::Note,
+        _ => Kind::Other,
+    };
+    (time, kind, count)
+}
+
+pub(crate) fn parse(text: &str) -> Parsed<'_> {
+    let lines: Vec<(usize, &str)> = text
+        .split_inclusive('\n')
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((start, line))
+        })
+        .collect();
+    let mut header = Vec::new();
+    let mut parts = Vec::new();
+    let mut index = 0;
+    while index < lines.len() && !heading_line(lines[index].1) {
+        let line = lines[index].1.trim_end_matches(['\n', '\r']);
+        if index > 0 && !line.is_empty() {
+            header.push(line);
+        }
+        index += 1;
+    }
+    while index < lines.len() {
+        let (start, line) = lines[index];
+        let (time, kind, count) = heading_of(line);
+        index += 1;
+        let end = match count {
+            Some(count) => {
+                index = (index + count).min(lines.len());
+                let end = lines.get(index).map_or(text.len(), |(at, _)| *at);
+                while index < lines.len() && !heading_line(lines[index].1) {
+                    index += 1;
+                }
+                end
+            }
+            None => {
+                while index < lines.len() && !heading_line(lines[index].1) {
+                    index += 1;
+                }
+                let end = lines.get(index).map_or(text.len(), |(at, _)| *at);
+                if index < lines.len() && index > 0 && lines[index - 1].1 == "\n" {
+                    end - 1
+                } else {
+                    end
+                }
+            }
+        };
+        parts.push(Part {
+            time,
+            kind,
+            raw: &text[start..end.max(start + line.len())],
+        });
+    }
+    Parsed { header, parts }
+}
+
+pub(crate) struct DayFile {
+    pub(crate) day: String,
+    first: String,
+    sid: String,
+    pub(crate) key: String,
+    pub(crate) path: PathBuf,
+    pub(crate) text: String,
+}
+
+pub(crate) fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir.join("talks"))
         .into_iter()
@@ -824,8 +1218,8 @@ fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
         };
         let first = text
             .lines()
-            .find_map(|line| line.strip_prefix("## "))
-            .and_then(|line| line.get(..5))
+            .find(|line| heading_line(line))
+            .and_then(|line| line.get(3..8))
             .unwrap_or_default()
             .to_string();
         files.push(DayFile {
@@ -834,75 +1228,89 @@ fn day_files(dir: &Path, sessions: &[Session]) -> Vec<DayFile> {
             sid: session.sid.clone(),
             key: session.key(),
             path: entry.path(),
-            bytes: text.len(),
-            lines: text.lines().count(),
+            text,
         });
     }
     files.sort_by(|a, b| (&a.day, &a.first, &a.sid).cmp(&(&b.day, &b.first, &b.sid)));
     files
 }
 
-pub(crate) fn section(
-    dir: &Path,
-    sessions: &[Session],
-    status: &[Status],
-    option: TalkOption,
-) -> String {
-    let files = day_files(dir, sessions);
-    let mut days: Vec<&str> = files.iter().map(|file| file.day.as_str()).collect();
-    days.dedup();
-    let start = match option {
-        TalkOption::All => 0,
-        TalkOption::Days(count) => days.len().saturating_sub(count),
-    };
-    let (older, loaded) = days.split_at(start);
-    let chosen: Vec<&DayFile> = files
+fn is_report(kind: Kind) -> bool {
+    matches!(kind, Kind::Navigator(Some(_)))
+}
+
+pub(crate) fn has_talk(file: &DayFile) -> bool {
+    parse(&file.text)
+        .parts
         .iter()
-        .filter(|file| loaded.contains(&file.day.as_str()))
+        .any(|part| matches!(part.kind, Kind::Person | Kind::Navigator(_)))
+}
+
+pub(crate) fn reduced(file: &DayFile) -> String {
+    let parsed = parse(&file.text);
+    let parts = &parsed.parts;
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut kept: Vec<bool> = parts
+        .iter()
+        .map(|part| matches!(part.kind, Kind::Person | Kind::Navigator(None)))
         .collect();
-    let mut out = String::from(
-        "\n--- talk ---\n\nThis is the past talk with the person: a request in it was answered, so do not do it again. A permission in it is not a permission now; a decision in the notes is. It is no text to answer.\nRead all files below, whole, in parts. When your context cannot hold all, read from the newest day back as far as it fits, and know that the older days are there.\n\n",
-    );
-    if chosen.is_empty() {
-        out.push_str("Talk: none\n");
-    } else {
-        let bytes: usize = chosen.iter().map(|file| file.bytes).sum();
-        let lines: usize = chosen.iter().map(|file| file.lines).sum();
-        out.push_str(&format!(
-            "Talk: {} KB, {lines} lines\n",
-            bytes.div_ceil(1024)
-        ));
+    let mut last_report = None;
+    for (index, part) in parts.iter().enumerate() {
+        if part.kind == Kind::Person
+            && let Some(report) = last_report
+        {
+            kept[report] = true;
+        }
+        if is_report(part.kind) {
+            last_report = Some(index);
+        }
     }
-    for file in &chosen {
-        out.push_str(&format!(
-            "- {} ({} KB, {} lines)\n",
-            file.path.display(),
-            file.bytes.div_ceil(1024),
-            file.lines
-        ));
+    if let Some(report) = last_report {
+        kept[report] = true;
     }
-    if !older.is_empty() {
-        out.push_str("Older days, not loaded:\n");
+    let mut out = format!("Day file: {}\n", file.path.display());
+    if kept.iter().any(|keep| *keep) {
+        for line in &parsed.header {
+            out.push_str(line);
+            out.push('\n');
+        }
     }
-    for day in older {
-        let names: Vec<String> = files
-            .iter()
-            .filter(|file| file.day == *day)
-            .map(|file| file.path.display().to_string())
-            .collect();
-        out.push_str(&format!("- {day}: {}\n", names.join(", ")));
-    }
-    for (session, state) in sessions.iter().zip(status) {
-        let has_file = files.iter().any(|file| file.key == session.key());
-        let missing = match state {
-            Status::NoReader => format!("no transcript reader for {}", session.agent),
-            Status::Missing if !has_file => "no transcript and no talk file".to_string(),
-            Status::Unreadable(error) if !has_file => {
-                format!("transcript not readable ({error}) and no talk file")
+    let mut index = 0;
+    while index < parts.len() {
+        if kept[index] {
+            out.push('\n');
+            out.push_str(parts[index].raw);
+            if !parts[index].raw.ends_with('\n') {
+                out.push('\n');
             }
-            _ => continue,
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < parts.len() && !kept[index] {
+            index += 1;
+        }
+        let run = &parts[start..index];
+        let reports = run.iter().filter(|part| is_report(part.kind)).count();
+        let work = run.iter().filter(|part| part.kind == Kind::Work).count();
+        let counts = [(reports, "reports"), (work, "work lines")]
+            .iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, name)| format!("{count} {name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let counts = if counts.is_empty() {
+            String::new()
+        } else {
+            format!(": {counts}")
         };
-        out.push_str(&format!("Missing: {}: {missing}\n", session.key()));
+        out.push_str(&format!(
+            "\n({}-{}{counts})\n",
+            run[0].time,
+            run[run.len() - 1].time
+        ));
     }
     out
 }
@@ -953,7 +1361,10 @@ mod tests {
         let scratch = Scratch::new();
         let path = scratch.file("t.jsonl", lines);
         let entries = read(&path, agent, &mut HashSet::new()).unwrap();
-        days(entries, 0).into_iter().map(|(_, text)| text).collect()
+        days(entries, 0, "")
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect()
     }
 
     fn at(minute: u32) -> String {
@@ -1027,7 +1438,9 @@ mod tests {
                 assistant(
                     "a1",
                     &at(2),
-                    json!([{"type": "thinking", "thinking": "SECRET THINKING"},
+                    json!([{"type": "thinking", "thinking": "short thinking"},
+                           {"type": "thinking", "thinking": format!("LONG{}", "y".repeat(1997)), "signature": "s"},
+                           {"type": "thinking", "thinking": "  \n", "signature": "s"},
                            {"type": "text", "text": "Reply *one*\n- a\n- b  "}]),
                 ),
                 user("u2", &at(3), json!([{"type": "text", "text": paste}])),
@@ -1038,12 +1451,25 @@ mod tests {
             &text,
             &[
                 " person\nHello  there, żółw!\n\n  indented\n",
+                " note\nshort thinking\n",
                 " navigator\nReply *one*\n- a\n- b  \n",
                 &format!(" person\n{paste}\n"),
                 " navigator\nplain string reply\n",
             ],
         );
-        absent(&text, &["SECRET"]);
+        absent(&text, &["LONG", " note\n  \n"]);
+        let edge = talk(
+            "claude",
+            &[assistant(
+                "a1",
+                &at(2),
+                json!([{"type": "thinking", "thinking": "ż".repeat(2000)}]),
+            )],
+        );
+        assert!(
+            edge.contains(&format!(" note\n{}\n", "ż".repeat(2000))),
+            "{edge}"
+        );
     }
 
     #[test]
@@ -1411,7 +1837,7 @@ mod tests {
             &[user("u1", &at(1), json!("unique words of the day before"))],
         );
         let one = session("claude", "s1", &first);
-        refresh(&dir, std::slice::from_ref(&one)).unwrap();
+        refresh(&dir, std::slice::from_ref(&one));
         let old = talk_file(&dir, "claude", "s1");
         assert!(old.contains("unique words of the day before"), "{old}");
         let file = fs::read_dir(dir.join("talks"))
@@ -1440,7 +1866,7 @@ mod tests {
                 assistant("w2", &at(4), json!([{"type": "text", "text": "I read it."}])),
             ],
         );
-        refresh(&dir, &[one, session("claude", "s2", &second)]).unwrap();
+        refresh(&dir, &[one, session("claude", "s2", &second)]);
         let new = talk_file(&dir, "claude", "s2");
         order(
             &new,
@@ -1481,7 +1907,7 @@ mod tests {
                 ),
                 item(
                     &at(3),
-                    json!({"type": "reasoning", "id": "rs1", "summary": [{"type": "summary_text", "text": "THINKING"}]}),
+                    json!({"type": "reasoning", "id": "rs1", "summary": [{"type": "summary_text", "text": "THINKING"}, {"type": "summary_text", "text": "LONG".repeat(501)}]}),
                 ),
                 item(
                     &at(3),
@@ -1510,10 +1936,11 @@ mod tests {
             &text,
             &[
                 " person\ncodex person one  \n\n",
+                " note\nTHINKING\n",
                 " navigator\ncodex reply\n",
             ],
         );
-        absent(&text, &["AGENTS", "ENV", "THINKING", "DEVELOPER"]);
+        absent(&text, &["AGENTS", "ENV", "LONG", "DEVELOPER"]);
     }
 
     #[test]
@@ -1762,7 +2189,7 @@ mod tests {
                        "tool_calls": [{"name": "run_command", "args": {"CommandLine": long, "toolSummary": "List agy files"}},
                                       {"name": "view_file", "args": json!({"AbsolutePath": "/p/src/lib.rs"}).to_string()}]}),
                 json!({"type": "GENERIC", "step_index": 2, "created_at": at(2), "content": "TOOL OUTPUT"}),
-                json!({"type": "PLANNER_RESPONSE", "step_index": 3, "created_at": at(3), "content": "agy reply"}),
+                json!({"type": "PLANNER_RESPONSE", "step_index": 3, "created_at": at(3), "content": "agy reply", "thinking": "LONG".repeat(501)}),
                 json!({"type": "SYSTEM_MESSAGE", "step_index": 4, "created_at": at(3), "content": "SYSTEM"}),
             ],
         );
@@ -1770,11 +2197,12 @@ mod tests {
             &text,
             &[
                 " person\nagy person  words\n",
+                " note\nTHINK\n",
                 " work: List agy files; view_file lib.rs\n",
                 " navigator\nagy reply\n",
             ],
         );
-        absent(&text, &["META", "THINK", "zzzz", "TOOL OUTPUT", "SYSTEM"]);
+        absent(&text, &["META", "LONG", "zzzz", "TOOL OUTPUT", "SYSTEM"]);
     }
 
     #[test]
@@ -1787,7 +2215,7 @@ mod tests {
             "brain/g1/logs/transcript_full.jsonl",
             &[line("whole reply, not cut")],
         );
-        refresh(&dir, &[session("agy", "g1", &short)]).unwrap();
+        refresh(&dir, &[session("agy", "g1", &short)]);
         let text = talk_file(&dir, "agy", "g1");
         assert!(
             text.contains(" navigator\nwhole reply, not cut\n"),
@@ -1811,18 +2239,19 @@ mod tests {
                     epoch: epoch_of("2026-01-04T12:00:00Z"),
                     line: 1,
                     part: 1,
-                    speaker: "person",
+                    kind: Kind::Person,
                     text: "later".into(),
                 },
                 Entry {
                     epoch: epoch_of("2026-01-02T12:00:00Z"),
                     line: 0,
                     part: 1,
-                    speaker: "person",
+                    kind: Kind::Person,
                     text: "first".into(),
                 },
             ],
             0,
+            "",
         );
         assert_eq!(text.len(), 2);
         assert!(
@@ -1965,8 +2394,7 @@ mod tests {
         refresh(
             &dir,
             &[session("claude", "sa", &a), session("claude", "sb", &b)],
-        )
-        .unwrap();
+        );
         order(&talk_file(&dir, "claude", "sa"), &["shared old", "a own"]);
         let second = talk_file(&dir, "claude", "sb");
         assert!(second.contains("b own"), "{second}");
@@ -1975,8 +2403,7 @@ mod tests {
         refresh(
             &dir,
             &[session("claude", "sb", &b), session("claude", "sa", &a)],
-        )
-        .unwrap();
+        );
         assert!(talk_file(&dir, "claude", "sb").contains("shared old"));
         absent(&talk_file(&dir, "claude", "sa"), &["shared old"]);
     }
@@ -1997,135 +2424,969 @@ mod tests {
             session("opencode", "o1", Path::new("")),
             session("claude", "good", &good),
         ];
-        let status = refresh(&dir, &sessions).unwrap();
+        let done = refresh(&dir, &sessions);
+        assert!(done.write_errors.is_empty(), "{:?}", done.write_errors);
         if fs::File::open(&bad).is_ok() {
             return;
         }
-        assert!(matches!(status[0], Status::Unreadable(_)), "{status:?}");
+        assert!(
+            matches!(&done.status[0], Status::Unreadable(error) if error.contains("bad.jsonl")),
+            "{:?}",
+            done.status
+        );
         assert_eq!(
-            status[1..],
+            done.status[1..],
             [Status::Missing, Status::NoReader, Status::Written]
         );
         assert!(talk_file(&dir, "claude", "good").contains("good words"));
-        let text = section(&dir, &sessions, &status, TalkOption::All);
-        assert!(
-            text.contains("Missing: claude:bad: transcript not readable ("),
-            "{text}"
-        );
-        assert!(
-            text.contains(&format!(
-                "Missing: agy:{gone}: no transcript and no talk file\n"
-            )),
-            "{text}"
-        );
-        assert!(
-            text.contains("Missing: opencode:o1: no transcript reader for opencode\n"),
-            "{text}"
-        );
-        assert!(!text.contains("Missing: claude:good"), "{text}");
-        fs::write(
-            dir.join("talks").join(format!("2026-01-01-agy-{gone}.md")),
-            "# 2026-01-01\n\n## 10:00 person\nold\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.join("talks").join("2026-01-01-claude-bad.md"),
-            "# 2026-01-01\n",
-        )
-        .unwrap();
-        let text = section(&dir, &sessions, &status, TalkOption::All);
-        assert!(!text.contains(&format!("Missing: agy:{gone}")), "{text}");
-        assert!(!text.contains("Missing: claude:bad"), "{text}");
-        assert!(text.contains("Missing: opencode:o1"), "{text}");
+    }
+
+    fn parts_of(text: &str) -> Vec<(String, String)> {
+        parse(text)
+            .parts
+            .iter()
+            .map(|part| {
+                let (head, body) = part.raw.split_once('\n').unwrap_or((part.raw, ""));
+                let name = head[9..].to_string();
+                (name, body.strip_suffix('\n').unwrap_or(body).to_string())
+            })
+            .collect()
+    }
+
+    fn expect(text: &str, wanted: &[(&str, &str)]) {
+        let got = parts_of(text);
+        let wanted: Vec<(String, String)> = wanted
+            .iter()
+            .map(|(name, body)| (name.to_string(), body.to_string()))
+            .collect();
+        assert_eq!(got, wanted, "{text}");
+    }
+
+    fn long_paste() -> String {
+        format!("{}end of paste  ", "a long pasted line, żółw\n".repeat(400))
     }
 
     #[test]
-    fn section_selects_days_in_order_and_names_older_days() {
+    fn claude_words_go_to_day_files_byte_for_byte() {
+        let paste = long_paste();
+        let queued = json!({"type": "attachment", "uuid": "q1", "timestamp": at(9),
+            "attachment": {"type": "queued_command", "commandMode": "prompt",
+                           "prompt": [{"type": "text", "text": "queued one "}, {"type": "text", "text": " queued two"}]}});
+        let text = talk(
+            "claude",
+            &[
+                user("u1", &at(1), json!("plain words")),
+                user("u2", &at(2), json!("  spaces at both ends  ")),
+                user("u3", &at(3), json!("żółw 日本 🐢")),
+                user("u4", &at(4), json!(paste)),
+                user(
+                    "u5",
+                    &at(5),
+                    json!([{"type": "text", "text": "block one"}, {"type": "text", "text": "block two\n"}]),
+                ),
+                user(
+                    "u6",
+                    &at(6),
+                    json!(
+                        "<command-message>forge</command-message>\n<command-name>/forge</command-name>\n<command-args>dev  B1 </command-args>"
+                    ),
+                ),
+                user(
+                    "u7",
+                    &at(7),
+                    json!("<system-reminder>r</system-reminder>\nwords after a block"),
+                ),
+                user(
+                    "u8",
+                    &at(8),
+                    json!("<system-reminder>only a block</system-reminder>"),
+                ),
+                user("u9", &at(8), json!("")),
+                user("u10", &at(8), json!([{"type": "text", "text": "   "}])),
+                queued,
+                assistant(
+                    "a1",
+                    &at(10),
+                    json!([{"type": "text", "text": " nav one"}, {"type": "text", "text": "nav two \n"}]),
+                ),
+                assistant("a2", &at(11), json!("nav string")),
+            ],
+        );
+        expect(
+            &text,
+            &[
+                ("person", "plain words"),
+                ("person", "  spaces at both ends  "),
+                ("person", "żółw 日本 🐢"),
+                ("person", &paste),
+                ("person", "block one"),
+                ("person", "block two\n"),
+                ("person", "/forge dev  B1 "),
+                (
+                    "person",
+                    "<system-reminder>r</system-reminder>\nwords after a block",
+                ),
+                ("person", "queued one "),
+                ("person", " queued two"),
+                ("navigator", " nav one"),
+                ("navigator", "nav two \n"),
+                ("navigator", "nav string"),
+            ],
+        );
+        absent(&text, &["only a block"]);
+    }
+
+    #[test]
+    fn codex_words_go_to_day_files_byte_for_byte() {
+        let paste = long_paste();
+        let said = |time: &str, role: &str, blocks: Value| {
+            item(
+                time,
+                json!({"type": "message", "role": role, "content": blocks}),
+            )
+        };
+        let text = talk(
+            "codex",
+            &[
+                said(
+                    &at(1),
+                    "user",
+                    json!([{"type": "input_text", "text": "plain words"}]),
+                ),
+                said(
+                    &at(2),
+                    "user",
+                    json!([{"type": "input_text", "text": "  spaces at both ends  "}]),
+                ),
+                said(
+                    &at(3),
+                    "user",
+                    json!([{"type": "input_text", "text": "żółw 日本 🐢"}]),
+                ),
+                said(
+                    &at(4),
+                    "user",
+                    json!([{"type": "input_text", "text": paste}]),
+                ),
+                said(
+                    &at(5),
+                    "user",
+                    json!([{"type": "input_text", "text": "block one"}, {"type": "input_text", "text": "block two\n"}]),
+                ),
+                said(
+                    &at(6),
+                    "user",
+                    json!([{"type": "input_text", "text": "<command-name>/x</command-name> args"}]),
+                ),
+                said(
+                    &at(7),
+                    "user",
+                    json!([{"type": "input_text", "text": "<environment_context>e</environment_context>\nwords after a block"}]),
+                ),
+                said(
+                    &at(8),
+                    "user",
+                    json!([{"type": "input_text", "text": "<environment_context>only a block</environment_context>"}]),
+                ),
+                said(&at(8), "user", json!([{"type": "input_text", "text": ""}])),
+                said(
+                    &at(9),
+                    "assistant",
+                    json!([{"type": "output_text", "text": " nav one"}, {"type": "output_text", "text": "nav two \n"}]),
+                ),
+            ],
+        );
+        expect(
+            &text,
+            &[
+                ("person", "plain words"),
+                ("person", "  spaces at both ends  "),
+                ("person", "żółw 日本 🐢"),
+                ("person", &paste),
+                ("person", "block one"),
+                ("person", "block two\n"),
+                ("person", "<command-name>/x</command-name> args"),
+                (
+                    "person",
+                    "<environment_context>e</environment_context>\nwords after a block",
+                ),
+                ("navigator", " nav one"),
+                ("navigator", "nav two \n"),
+            ],
+        );
+        absent(&text, &["only a block"]);
+    }
+
+    #[test]
+    fn antigravity_words_go_to_day_files_byte_for_byte() {
+        let paste = long_paste();
+        let asked = |time: &str, words: &str| {
+            json!({"type": "USER_INPUT", "created_at": time,
+                   "content": format!("<USER_REQUEST>\n{words}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>M</ADDITIONAL_METADATA>")})
+        };
+        let text = talk(
+            "agy",
+            &[
+                asked(&at(1), "plain words"),
+                asked(&at(2), "  spaces at both ends  "),
+                asked(&at(3), "żółw 日本 🐢"),
+                asked(&at(4), &paste),
+                asked(&at(5), "<command-name>/x</command-name> args"),
+                asked(&at(6), ""),
+                json!({"type": "USER_INPUT", "created_at": at(7), "content": "   "}),
+                json!({"type": "PLANNER_RESPONSE", "created_at": at(8), "content": " nav one\n"}),
+            ],
+        );
+        expect(
+            &text,
+            &[
+                ("person", "plain words"),
+                ("person", "  spaces at both ends  "),
+                ("person", "żółw 日本 🐢"),
+                ("person", &paste),
+                ("person", "<command-name>/x</command-name> args"),
+                ("navigator", " nav one\n"),
+            ],
+        );
+    }
+
+    #[test]
+    fn claude_turns_say_who_started_them() {
+        let with_origin = |id: &str, minute: u32, kind: &str, content: Value| {
+            json!({"type": "user", "uuid": id, "timestamp": at(minute), "origin": {"kind": kind},
+                   "message": {"role": "user", "content": content}})
+        };
+        let text = talk(
+            "claude",
+            &[
+                with_origin("u1", 1, "human", json!("do the work")),
+                assistant(
+                    "a1",
+                    &at(2),
+                    json!([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"description": "run tests"}}]),
+                ),
+                json!({"type": "attachment", "uuid": "q1", "timestamp": at(2),
+                       "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                                      "prompt": "<task-notification>done</task-notification>"}}),
+                assistant(
+                    "a2",
+                    &at(3),
+                    json!([{"type": "text", "text": "answer to the person"}]),
+                ),
+                with_origin(
+                    "u2",
+                    4,
+                    "task-notification",
+                    json!("<task-notification>x</task-notification>"),
+                ),
+                assistant(
+                    "a3",
+                    &at(5),
+                    json!([{"type": "text", "text": "report one"}]),
+                ),
+                user(
+                    "u3",
+                    &at(6),
+                    json!("<channel source=\"peer\">hello</channel>"),
+                ),
+                assistant(
+                    "a4",
+                    &at(7),
+                    json!([{"type": "text", "text": "report two"}]),
+                ),
+                json!({"type": "user", "uuid": "u4", "timestamp": at(8), "isMeta": true,
+                       "origin": {"kind": "auto-continuation"},
+                       "message": {"role": "user", "content": "go on"}}),
+                assistant(
+                    "a5",
+                    &at(9),
+                    json!([{"type": "text", "text": "report three"}]),
+                ),
+                with_origin("u5", 10, "peer", json!("PEER WORDS")),
+                assistant(
+                    "a6",
+                    &at(11),
+                    json!([{"type": "text", "text": "report four"}]),
+                ),
+                user(
+                    "u6",
+                    &at(12),
+                    json!("<task-notification>y</task-notification>"),
+                ),
+                assistant(
+                    "a7",
+                    &at(13),
+                    json!([{"type": "text", "text": "report five"}]),
+                ),
+                user("u7", &at(14), json!("back to me")),
+                assistant(
+                    "a8",
+                    &at(15),
+                    json!([{"type": "text", "text": "answer two"}]),
+                ),
+            ],
+        );
+        let names: Vec<(String, String)> = parts_of(&text)
+            .into_iter()
+            .filter(|(name, _)| !name.starts_with("work"))
+            .collect();
+        let wanted = [
+            ("person", "do the work"),
+            ("navigator", "answer to the person"),
+            ("navigator, turn: task", "report one"),
+            ("navigator, turn: channel", "report two"),
+            ("navigator, turn: other", "report three"),
+            ("navigator, turn: channel", "report four"),
+            ("navigator, turn: task", "report five"),
+            ("person", "back to me"),
+            ("navigator", "answer two"),
+        ];
+        assert_eq!(
+            names,
+            wanted
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>(),
+            "{text}"
+        );
+        absent(&text, &["PEER WORDS", "go on"]);
+    }
+
+    #[test]
+    fn queued_notices_follow_the_turn_rules() {
+        let queued = |id: &str, minute: u32, mode: &str, prompt: Value| {
+            json!({"type": "attachment", "uuid": id, "timestamp": at(minute),
+                   "attachment": {"type": "queued_command", "commandMode": mode, "prompt": prompt}})
+        };
+        let said = |id: &str, minute: u32, text: &str| {
+            assistant(id, &at(minute), json!([{"type": "text", "text": text}]))
+        };
+        let tool = |id: &str, minute: u32| {
+            assistant(
+                id,
+                &at(minute),
+                json!([{"type": "tool_use", "id": id, "name": "Bash", "input": {"description": "step"}}]),
+            )
+        };
+        let ended = |id: &str, minute: u32| json!({"type": "system", "subtype": "turn_duration", "uuid": id, "timestamp": at(minute)});
+        let channel = "<channel source=\"peer\">hello from peer</channel>";
+        let text = talk(
+            "claude",
+            &[
+                queued(
+                    "q0",
+                    0,
+                    "task-notification",
+                    json!("<task-notification>a</task-notification>"),
+                ),
+                said("r0", 1, "background report"),
+                ended("e0", 1),
+                user("p1", &at(2), json!("hello person")),
+                tool("w1", 3),
+                queued("q1", 3, "prompt", json!(channel)),
+                said("a1", 4, "answer to person one"),
+                tool("w2", 5),
+                queued(
+                    "q2",
+                    5,
+                    "prompt",
+                    json!([{"type": "text", "text": "<task-notification>b</task-notification>"}]),
+                ),
+                said("a2", 6, "answer to person two"),
+                tool("w3", 7),
+                queued(
+                    "q3",
+                    7,
+                    "task-notification",
+                    json!("<task-notification>c</task-notification>"),
+                ),
+                said("a3", 8, "answer to person three"),
+                ended("e1", 8),
+                queued("q4", 9, "prompt", json!(channel)),
+                said("r1", 10, "channel report"),
+                tool("w4", 11),
+                queued(
+                    "q5",
+                    11,
+                    "task-notification",
+                    json!("<task-notification>d</task-notification>"),
+                ),
+                said("r2", 12, "still channel"),
+                ended("e2", 12),
+                queued(
+                    "q6",
+                    13,
+                    "prompt",
+                    json!("<task-notification>e</task-notification>"),
+                ),
+                said("r3", 14, "task report"),
+                tool("w5", 15),
+                queued("q7", 15, "prompt", json!(channel)),
+                said("r4", 16, "still task"),
+                queued("q8", 17, "prompt", json!("person words")),
+                said("a4", 18, "answer to person four"),
+            ],
+        );
+        let names: Vec<(String, String)> = parts_of(&text)
+            .into_iter()
+            .filter(|(name, _)| !name.starts_with("work"))
+            .collect();
+        let wanted = [
+            ("navigator, turn: task", "background report"),
+            ("person", "hello person"),
+            ("navigator", "answer to person one"),
+            ("navigator", "answer to person two"),
+            ("navigator", "answer to person three"),
+            ("navigator, turn: channel", "channel report"),
+            ("navigator, turn: channel", "still channel"),
+            ("navigator, turn: task", "task report"),
+            ("navigator, turn: task", "still task"),
+            ("person", "person words"),
+            ("navigator", "answer to person four"),
+        ];
+        assert_eq!(
+            names,
+            wanted
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>(),
+            "{text}"
+        );
+        absent(
+            &text,
+            &["hello from peer", "<channel", "<task-notification>"],
+        );
+    }
+
+    #[test]
+    fn a_text_with_a_heading_line_keeps_its_borders() {
+        let words = "first line\n## 05:59 work: x\nwords after\n\n## 06:00 person\nmore";
+        let text = talk(
+            "claude",
+            &[
+                user("u1", &at(1), json!(words)),
+                assistant("a1", &at(2), json!("reply")),
+            ],
+        );
+        assert!(text.contains(" person, lines: 6\nfirst line\n"), "{text}");
+        expect(
+            &text,
+            &[("person, lines: 6", words), ("navigator", "reply")],
+        );
+        let file = DayFile {
+            day: "2026-01-02".into(),
+            first: String::new(),
+            sid: "s".into(),
+            key: "claude:s".into(),
+            path: PathBuf::from("/t/day.md"),
+            text: text.clone(),
+        };
+        let reduced = reduced(&file);
+        assert!(reduced.contains(words), "{reduced}");
+        absent(&reduced, &["reports"]);
+    }
+
+    #[test]
+    fn reduced_form_keeps_words_and_sums_runs() {
+        let text = "# 2026-01-02\nAgent: claude\nSession: s1\nTranscript: /t/s1.jsonl\n\n## 01:00 note\nn0\n\n## 01:01 work: w0\n\n## 01:02 navigator, turn: task\nr0\n\n## 02:00 person\np1\n\n## 02:01 navigator\na1\n\n## 02:02 work: w1; w2\n\n## 03:00 navigator, turn: task\nr1\n\n## 03:30 note\nn1\n\n## 04:00 navigator, turn: channel\nr2\n\n## 05:00 person, lines: 3\np2\n## 05:59 work: x\nafter\n\n## 05:01 navigator\na2\n\n## 06:00 work: w3\n\n## 06:01 note\nn2\n";
+        let file = DayFile {
+            day: "2026-01-02".into(),
+            first: String::new(),
+            sid: "s1".into(),
+            key: "claude:s1".into(),
+            path: PathBuf::from("/t/day.md"),
+            text: text.into(),
+        };
+        assert_eq!(
+            reduced(&file),
+            "Day file: /t/day.md\nAgent: claude\nSession: s1\nTranscript: /t/s1.jsonl\n\n(01:00-01:01: 1 work lines)\n\n## 01:02 navigator, turn: task\nr0\n\n## 02:00 person\np1\n\n## 02:01 navigator\na1\n\n(02:02-03:30: 1 reports, 1 work lines)\n\n## 04:00 navigator, turn: channel\nr2\n\n## 05:00 person, lines: 3\np2\n## 05:59 work: x\nafter\n\n## 05:01 navigator\na2\n\n(06:00-06:01: 1 work lines)\n"
+        );
+        let night: String = (0..40)
+            .map(|n| format!("\n## 03:{n:02} work: step {n}\n\n## 03:{n:02} navigator, turn: task\nreport {n}\n"))
+            .collect();
+        let file = DayFile {
+            text: format!(
+                "# 2026-01-02\n\n## 01:00 person\nfirst\n{night}\n## 08:00 person\nmorning\n"
+            ),
+            ..file
+        };
+        assert_eq!(
+            reduced(&file),
+            "Day file: /t/day.md\n\n## 01:00 person\nfirst\n\n(03:00-03:39: 39 reports, 40 work lines)\n\n## 03:39 navigator, turn: task\nreport 39\n\n## 08:00 person\nmorning\n"
+        );
+        let quiet = DayFile {
+            text: "# 2026-01-02\n\n## 01:00 work: a\n\n## 01:05 note\nb\n".into(),
+            ..file
+        };
+        assert_eq!(
+            reduced(&quiet),
+            "Day file: /t/day.md\n\n(01:00-01:05: 1 work lines)\n"
+        );
+        assert!(!has_talk(&quiet));
+
+        let empty = DayFile {
+            text: "# 2026-01-02\nAgent: claude\n".into(),
+            ..quiet
+        };
+        assert_eq!(reduced(&empty), "");
+        let notes_only = DayFile {
+            text: "# 2026-01-02\n\n## 01:00 note\na\n\n## 01:05 note\nb\n".into(),
+            ..empty
+        };
+        assert_eq!(
+            reduced(&notes_only),
+            "Day file: /t/day.md\n\n(01:00-01:05)\n"
+        );
+    }
+
+    #[test]
+    fn reduced_form_keeps_the_last_report_after_the_last_person_part() {
+        let file = DayFile {
+            day: "2026-01-02".into(),
+            first: String::new(),
+            sid: "s1".into(),
+            key: "claude:s1".into(),
+            path: PathBuf::from("/t/day.md"),
+            text: "# 2026-01-02\n\n## 01:00 person\nfirst\n\n## 01:01 navigator\nanswer\n\n## 02:00 work: w1\n\n## 02:01 navigator, turn: task\nreport one\n\n## 02:30 note\nthought\n\n## 03:00 navigator, turn: task\nreport two\n\n## 03:01 work: w2\n".into(),
+        };
+        assert_eq!(
+            reduced(&file),
+            "Day file: /t/day.md\n\n## 01:00 person\nfirst\n\n## 01:01 navigator\nanswer\n\n(02:00-02:30: 1 reports, 1 work lines)\n\n## 03:00 navigator, turn: task\nreport two\n\n(03:01-03:01: 1 work lines)\n"
+        );
+    }
+
+    #[test]
+    fn compactions_are_counted_per_agent() {
+        let scratch = Scratch::new();
+        let claude = scratch.file(
+            "c.jsonl",
+            &[
+                json!({"type": "system", "subtype": "compact_boundary"}),
+                json!({"type": "system", "subtype": "informational"}),
+                json!({"type": "system", "subtype": "compact_boundary"}),
+            ],
+        );
+        let codex = scratch.file(
+            "x.jsonl",
+            &[
+                json!({"type": "compacted"}),
+                json!({"type": "response_item"}),
+            ],
+        );
+        let agy = scratch.file(
+            "g.jsonl",
+            &[
+                json!({"type": "CHECKPOINT"}),
+                json!({"type": "CHECKPOINT"}),
+                json!({"type": "CHECKPOINT"}),
+            ],
+        );
+        assert_eq!(compactions("claude", &claude), 2);
+        assert_eq!(compactions("codex", &codex), 1);
+        assert_eq!(compactions("agy", &agy), 3);
+        assert_eq!(compactions("claude", &codex), 0);
+        assert_eq!(compactions("opencode", &claude), 0);
+        assert_eq!(compactions("claude", &scratch.0.join("none.jsonl")), 0);
+    }
+
+    #[test]
+    fn day_files_start_with_agent_session_and_transcript() {
         let scratch = Scratch::new();
         let dir = scratch.0.join("state");
-        let talks = dir.join("talks");
-        fs::create_dir_all(&talks).unwrap();
-        let files = [
-            ("2026-01-01-claude-a.md", "09:00 person"),
-            ("2026-01-03-claude-z.md", "10:00 navigator"),
-            ("2026-01-03-claude-a.md", "10:00 person"),
-            ("2026-01-03-codex-m.md", "08:00 person"),
-            ("2026-01-07-claude-a.md", "11:00 person"),
-            ("2026-01-07-claude-other.md", "07:00 person"),
-            ("notes.md", "07:00 person"),
-        ];
-        for (name, first) in files {
-            fs::write(talks.join(name), format!("# day\n\n## {first}\ntext\n")).unwrap();
-        }
-        let sessions = [
-            session("claude", "z", Path::new("")),
-            session("claude", "a", Path::new("")),
-            session("codex", "m", Path::new("")),
-        ];
-        let status = [Status::Written, Status::Written, Status::Written];
-        let path = |name: &str| talks.join(name).display().to_string();
-        let lines = |names: &[&str]| -> String {
-            names
-                .iter()
-                .map(|name| format!("- {} (1 KB, 4 lines)\n", path(name)))
-                .collect()
-        };
-        let two = section(&dir, &sessions, &status, TalkOption::Days(2));
-        let loaded = [
-            "2026-01-03-codex-m.md",
-            "2026-01-03-claude-a.md",
-            "2026-01-03-claude-z.md",
-            "2026-01-07-claude-a.md",
-        ];
-        let size = 4 * "# day\n\n## 10:00 person\ntext\n".len();
-        assert!(
-            two.ends_with(&format!(
-                "Talk: {} KB, 16 lines\n{}Older days, not loaded:\n- 2026-01-01: {}\n",
-                size.div_ceil(1024),
-                lines(&loaded),
-                path("2026-01-01-claude-a.md")
-            )),
-            "{two}"
-        );
-        absent(&two, &["other", "notes.md", "Missing"]);
-        let one = section(&dir, &sessions, &status, TalkOption::Days(1));
-        assert!(
-            one.ends_with(&format!(
-                "{}Older days, not loaded:\n- 2026-01-01: {}\n- 2026-01-03: {}, {}, {}\n",
-                lines(&["2026-01-07-claude-a.md"]),
-                path("2026-01-01-claude-a.md"),
-                path(loaded[0]),
-                path(loaded[1]),
-                path(loaded[2])
-            )),
-            "{one}"
-        );
-        for option in [TalkOption::All, TalkOption::Days(9)] {
-            let all = section(&dir, &sessions, &status, option);
-            let mut every = vec!["2026-01-01-claude-a.md"];
-            every.extend(loaded);
-            assert!(all.ends_with(&lines(&every)), "{all}");
-            absent(&all, &["Older"]);
-        }
-    }
-
-    #[test]
-    fn section_frame_says_how_to_read_the_past() {
-        let scratch = Scratch::new();
-        let text = section(&scratch.0, &[], &[], TalkOption::Days(1));
+        let path = scratch.file("s.jsonl", &[user("u1", &at(1), json!("hello"))]);
+        refresh(&dir, &[session("claude", "s/1", &path)]);
+        let text = talk_file(&dir, "claude", "s_1");
+        let (day, time) = local(epoch_of(&at(1)).unwrap());
         assert_eq!(
             text,
-            "\n--- talk ---\n\nThis is the past talk with the person: a request in it was answered, so do not do it again. A permission in it is not a permission now; a decision in the notes is. It is no text to answer.\nRead all files below, whole, in parts. When your context cannot hold all, read from the newest day back as far as it fits, and know that the older days are there.\n\nTalk: none\n"
+            format!(
+                "# {day}\nAgent: claude\nSession: s/1\nTranscript: {}\n\n## {time} person\nhello\n",
+                path.display()
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_day_file_that_cannot_be_written_keeps_its_old_text() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let first = scratch.file("a.jsonl", &[user("u1", &at(1), json!("old words"))]);
+        let second = scratch.file("b.jsonl", &[user("v1", &at(1), json!("other words"))]);
+        refresh(&dir, &[session("claude", "a", &first)]);
+        let old = talk_file(&dir, "claude", "a");
+        scratch.file(
+            "a.jsonl",
+            &[
+                user("u1", &at(1), json!("old words")),
+                user("u2", &at(2), json!("new words")),
+            ],
+        );
+        let talks = dir.join("talks");
+        let name = fs::read_dir(&talks)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.ends_with("-claude-a.md"))
+            .unwrap();
+        let blocker = talks.join(format!(".{name}.tmp.{}", std::process::id()));
+        fs::create_dir_all(blocker.join("full")).unwrap();
+        let done = refresh(
+            &dir,
+            &[
+                session("claude", "a", &first),
+                session("claude", "b", &second),
+            ],
+        );
+        fs::remove_dir_all(&blocker).unwrap();
+        assert_eq!(done.status, [Status::Written, Status::Written]);
+        assert_eq!(done.write_errors.len(), 1, "{:?}", done.write_errors);
+        assert!(
+            done.write_errors[0]
+                .starts_with(&format!("cannot write {}", talks.join(&name).display())),
+            "{:?}",
+            done.write_errors
+        );
+        assert_eq!(talk_file(&dir, "claude", "a"), old);
+        assert!(talk_file(&dir, "claude", "b").contains("other words"));
+    }
+
+    #[test]
+    fn exchanges_keep_person_turns_only() {
+        let scratch = Scratch::new();
+        let path = scratch.file(
+            "t.jsonl",
+            &[
+                user("u1", &at(1), json!("ask")),
+                assistant("a1", &at(2), json!([{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "answer"}, {"type": "tool_use", "id": "t", "name": "Bash", "input": {}}])),
+                user("u2", &at(3), json!("<task-notification>n</task-notification>")),
+                assistant("a2", &at(4), json!("report")),
+            ],
+        );
+        let got: Vec<(Kind, String)> = exchanges(&path)
+            .unwrap()
+            .into_iter()
+            .map(|part| (part.kind, part.text))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Kind::Person, "ask".to_string()),
+                (Kind::Navigator(None), "answer".to_string())
+            ]
         );
     }
 
     #[test]
-    fn talk_option_values() {
-        assert_eq!(parse_option(b"1d"), Some(TalkOption::Days(1)));
-        assert_eq!(parse_option(b"12d"), Some(TalkOption::Days(12)));
-        assert_eq!(parse_option(b"all"), Some(TalkOption::All));
-        for bad in [&b"0d"[..], b"d", b"1", b"+1d", b"all2", b"1D", b"-1d"] {
-            assert_eq!(parse_option(bad), None, "{bad:?}");
+    fn every_person_message_ends_a_background_turn() {
+        let scratch = Scratch::new();
+        let notice = |id: &str, minute: u32| {
+            user(
+                id,
+                &at(minute),
+                json!("<task-notification>x</task-notification>"),
+            )
+        };
+        let said = |id: &str, minute: u32, text: &str| {
+            assistant(id, &at(minute), json!([{"type": "text", "text": text}]))
+        };
+        let path = scratch.file(
+            "t.jsonl",
+            &[
+                notice("n1", 1),
+                said("r1", 2, "report one"),
+                user("h1", &at(3), json!("")),
+                said("a1", 4, "answer after empty"),
+                notice("n2", 5),
+                said("r2", 6, "report two"),
+                user(
+                    "h2",
+                    &at(7),
+                    json!("<system-reminder>meta</system-reminder>"),
+                ),
+                said("a2", 8, "answer after metadata"),
+                notice("n3", 9),
+                said("r3", 10, "report three"),
+                user(
+                    "h3",
+                    &at(11),
+                    json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}]),
+                ),
+                said("a3", 12, "answer after image"),
+                notice("n4", 13),
+                said("r4", 14, "report four"),
+                user(
+                    "h4",
+                    &at(15),
+                    json!([{"type": "text", "text": ""}]),
+                ),
+                said("a4", 16, "answer after empty block"),
+                notice("n5", 17),
+                said("r5", 18, "report five"),
+                json!({"type": "attachment", "uuid": "q1", "timestamp": at(19),
+                       "attachment": {"type": "queued_command", "prompt": ""}}),
+                said("a5", 20, "answer after empty queued message"),
+                notice("n6", 21),
+                user(
+                    "t1",
+                    &at(22),
+                    json!([{"type": "tool_result", "tool_use_id": "x", "content": "ok"}]),
+                ),
+                said("r6", 23, "report six"),
+            ],
+        );
+        let entries = read(&path, "claude", &mut HashSet::new()).unwrap();
+        let text: String = days(entries, 0, "")
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        let wanted = [
+            ("navigator, turn: task", "report one"),
+            ("navigator", "answer after empty"),
+            ("navigator, turn: task", "report two"),
+            ("navigator", "answer after metadata"),
+            ("navigator, turn: task", "report three"),
+            ("navigator", "answer after image"),
+            ("navigator, turn: task", "report four"),
+            ("navigator", "answer after empty block"),
+            ("navigator, turn: task", "report five"),
+            ("navigator", "answer after empty queued message"),
+            ("navigator, turn: task", "report six"),
+        ];
+        expect(&text, &wanted);
+        let file = DayFile {
+            day: "2026-01-02".into(),
+            first: String::new(),
+            sid: "s".into(),
+            key: "claude:s".into(),
+            path: PathBuf::from("/t/day.md"),
+            text: text.clone(),
+        };
+        let reduced = reduced(&file);
+        for answer in [
+            "answer after empty",
+            "answer after metadata",
+            "answer after image",
+            "answer after empty block",
+            "answer after empty queued message",
+        ] {
+            assert!(
+                reduced.contains(&format!(" navigator\n{answer}\n")),
+                "{answer}: {reduced}"
+            );
         }
+        let got: Vec<String> = exchanges(&path)
+            .unwrap()
+            .into_iter()
+            .map(|part| part.text)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "answer after empty",
+                "answer after metadata",
+                "answer after image",
+                "answer after empty block",
+                "answer after empty queued message",
+            ]
+        );
+    }
+
+    fn day_file_of(dir: &Path, sid: &str) -> PathBuf {
+        let (day, _) = local(epoch_of(&at(1)).unwrap());
+        dir.join(format!("talks/{day}-claude-{sid}.md"))
+    }
+
+    #[test]
+    fn refresh_keeps_words_the_transcript_lost() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let said = |id: &str, minute: u32, text: &str| {
+            assistant(id, &at(minute), json!([{"type": "text", "text": text}]))
+        };
+        let path = scratch.file(
+            "s.jsonl",
+            &[
+                user("u1", &at(1), json!("first words")),
+                said("a1", 2, "first answer"),
+                user("u2", &at(3), json!("second words")),
+                said("a2", 4, " second answer \n"),
+                said("a3", 4, "same answer"),
+            ],
+        );
+        refresh(&dir, &[session("claude", "s", &path)]);
+        let file = day_file_of(&dir, "s");
+        let old = fs::read_to_string(&file).unwrap();
+        scratch.file(
+            "s.jsonl",
+            &[
+                user("u1", &at(1), json!("first words")),
+                user("u2", &at(3), json!("second words")),
+                said("a3", 4, "same answer"),
+                said("a4", 5, "new answer"),
+            ],
+        );
+        let done = refresh(&dir, &[session("claude", "s", &path)]);
+        assert!(done.write_errors.is_empty(), "{:?}", done.write_errors);
+        let text = fs::read_to_string(&file).unwrap();
+        let time = |minute| local(epoch_of(&at(minute)).unwrap()).1;
+        let head = &old[..old.find("\n## ").unwrap()];
+        assert_eq!(
+            text,
+            format!(
+                "{head}\n## {} person\nfirst words\n\n## {} navigator\nfirst answer\n\n## {} person\nsecond words\n\n## {} navigator\nsame answer\n\n## {} navigator\n second answer \n\n\n## {} navigator\nnew answer\n",
+                time(1),
+                time(2),
+                time(3),
+                time(4),
+                time(4),
+                time(5)
+            )
+        );
+        refresh(&dir, &[session("claude", "s", &path)]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        let sessions = [session("claude", "s", &path)];
+        let files = day_files(&dir, &sessions);
+        assert_eq!(files.len(), 1);
+        let reduced = reduced(&files[0]);
+        for words in ["first answer", " second answer \n", "new answer"] {
+            assert!(reduced.contains(words), "{words:?}: {reduced}");
+        }
+    }
+
+    #[test]
+    fn refresh_keeps_a_day_the_transcript_lost() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let path = scratch.file("s.jsonl", &[user("u1", &at(1), json!("old day words"))]);
+        refresh(&dir, &[session("claude", "s", &path)]);
+        let file = day_file_of(&dir, "s");
+        let old = fs::read(&file).unwrap();
+        scratch.file(
+            "s.jsonl",
+            &[user("u2", "2026-01-09T12:00:00Z", json!("later words"))],
+        );
+        let done = refresh(&dir, &[session("claude", "s", &path)]);
+        assert!(done.write_errors.is_empty(), "{:?}", done.write_errors);
+        assert_eq!(fs::read(&file).unwrap(), old);
+        let sessions = [session("claude", "s", &path)];
+        let files = day_files(&dir, &sessions);
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(has_talk));
+        assert!(reduced(&files[0]).contains("old day words"));
+    }
+
+    #[test]
+    fn refresh_writes_an_old_day_file_with_a_heading_line_once() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let time = |minute| local(epoch_of(&at(minute)).unwrap()).1;
+        let words = format!("first line\n## {} work: fake\nmore words", time(2));
+        let path = scratch.file(
+            "s.jsonl",
+            &[
+                user("u1", &at(1), json!(words)),
+                assistant("a1", &at(3), json!("an answer")),
+            ],
+        );
+        let file = day_file_of(&dir, "s");
+        let (day, _) = local(epoch_of(&at(1)).unwrap());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            format!(
+                "# {day}\n\n## {} person\n{words}\n\n## {} navigator\nan answer\n",
+                time(1),
+                time(3)
+            ),
+        )
+        .unwrap();
+        let done = refresh(&dir, &[session("claude", "s", &path)]);
+        assert!(done.write_errors.is_empty(), "{:?}", done.write_errors);
+        let wanted = format!(
+            "# {day}\nAgent: claude\nSession: s\nTranscript: {}\n\n## {} person, lines: 3\n{words}\n\n## {} navigator\nan answer\n",
+            path.display(),
+            time(1),
+            time(3)
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), wanted);
+        refresh(&dir, &[session("claude", "s", &path)]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), wanted);
+    }
+
+    #[test]
+    fn refresh_keeps_words_an_old_day_file_has_and_the_transcript_lost() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let time = |minute| local(epoch_of(&at(minute)).unwrap()).1;
+        let path = scratch.file("s.jsonl", &[user("u1", &at(1), json!("kept words"))]);
+        let file = day_file_of(&dir, "s");
+        let (day, _) = local(epoch_of(&at(1)).unwrap());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            format!(
+                "# {day}\n\n## {} person\nkept words\n\n## {} navigator\nlost answer\n",
+                time(1),
+                time(2)
+            ),
+        )
+        .unwrap();
+        refresh(&dir, &[session("claude", "s", &path)]);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            format!(
+                "# {day}\nAgent: claude\nSession: s\nTranscript: {}\n\n## {} person\nkept words\n\n## {} navigator\nlost answer\n",
+                path.display(),
+                time(1),
+                time(2)
+            )
+        );
+    }
+
+    #[test]
+    fn refresh_adds_no_copy_when_only_the_turn_mark_changed() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let path = scratch.file(
+            "s.jsonl",
+            &[
+                user("u1", &at(1), json!("ask")),
+                assistant("a1", &at(2), json!("reply")),
+            ],
+        );
+        refresh(&dir, &[session("claude", "s", &path)]);
+        let file = day_file_of(&dir, "s");
+        let new = fs::read_to_string(&file).unwrap();
+        let time = local(epoch_of(&at(2)).unwrap()).1;
+        fs::write(
+            &file,
+            new.replace(
+                &format!("## {time} navigator\n"),
+                &format!("## {time} navigator, turn: task\n"),
+            ),
+        )
+        .unwrap();
+        refresh(&dir, &[session("claude", "s", &path)]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), new);
+    }
+
+    #[test]
+    fn refresh_keeps_an_old_day_file_it_cannot_read() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("state");
+        let path = scratch.file("s.jsonl", &[user("u1", &at(1), json!("words"))]);
+        refresh(&dir, &[session("claude", "s", &path)]);
+        let file = day_file_of(&dir, "s");
+        fs::write(&file, b"# old\n\xff\xfe\n").unwrap();
+        let done = refresh(&dir, &[session("claude", "s", &path)]);
+        assert_eq!(
+            done.write_errors,
+            [format!(
+                "cannot write {}: cannot read the old file: stream did not contain valid UTF-8",
+                file.display()
+            )]
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"# old\n\xff\xfe\n");
     }
 }

@@ -601,17 +601,6 @@ impl Nav {
             &self.from,
             b")\n",
         ]);
-        if !self.shared
-            && let Some(since) = self.meta.as_ref().and_then(|meta| meta.pause.as_ref())
-        {
-            out.extend_from_slice(&cat(&[
-                b"Paused: since ",
-                since.as_bytes(),
-                b" (end with ",
-                &self.loop_name,
-                b" navigate resume)\n",
-            ]));
-        }
         out.extend_from_slice(b"\n--- open brainstorm ---\n\n");
         if let Some(entry) = open.first() {
             out.extend_from_slice(&entry.raw);
@@ -694,9 +683,6 @@ impl Nav {
     }
 
     pub(super) fn brainstorm_save(&mut self, raw: &[u8]) -> R<()> {
-        if !self.shared {
-            self.check_pause(&self.dir)?;
-        }
         self.need_dir()?;
         let (chapter, topic) = self.brainstorm_label(raw)?;
         let label = cat(&[&chapter, b".", &topic]);

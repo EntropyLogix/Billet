@@ -63161,6 +63161,140 @@ fn loop_fingerprint_lf_keeps_old_handoff_closeable() {
 
 #[cfg(unix)]
 #[test]
+fn loop_fingerprint_with_a_remark_after_the_value_closes() {
+    let c = Closer::new("fingerprint-remark", "main", false, true, false);
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    let remark = format!(
+        "Fingerprint: {} (untracked new.txt is in the handoff code)",
+        c.fingerprint
+    );
+    fs::write(
+        &handoff,
+        text.replace(&format!("Fingerprint: {}", c.fingerprint), &remark),
+    )
+    .unwrap();
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.contains(&format!("Code:  matches the handoff ({})\n", c.fingerprint)),
+        "{status}"
+    );
+    assert!(!status.contains("CHANGED since the handoff"), "{status}");
+    let out = c.close();
+    assert!(
+        out.contains(&format!(
+            "\nCode:  matches the handoff ({})\n",
+            c.fingerprint
+        )),
+        "{out}"
+    );
+    c.finish(0);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_fingerprint_with_a_malformed_value_is_refused() {
+    let c = Closer::new("fingerprint-malformed", "main", false, true, false);
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    let valid = format!("Fingerprint: {}", c.fingerprint);
+    let (head, rest) = c.fingerprint.split_once(" diff ").unwrap();
+    let (diff, _) = rest.split_once(" untracked ").unwrap();
+    for malformed in [
+        format!("Fingerprint: HEAD zz diff {diff} untracked 0000"),
+        format!("Fingerprint: {head} diff zz untracked 0000"),
+        format!("Fingerprint: {head} diff {diff} untracked zz"),
+        format!("Fingerprint: {head} diff {diff} untracked"),
+        format!("Fingerprint: {head} wrong {diff} untracked 0000"),
+    ] {
+        fs::write(&handoff, text.replace(&valid, &malformed)).unwrap();
+        let status = c.loop_ok(&["status", &c.id]);
+        assert!(
+            status.contains(
+                "Code:  WARNING: the handoff has no fingerprint; the audited code state is unknown.\n"
+            ),
+            "{malformed}: {status}"
+        );
+        assert!(
+            !status.contains("CHANGED since the handoff"),
+            "{malformed}: {status}"
+        );
+        let err = c.refused(&format!(
+            "the code of {} is not the code of the last handoff.\nWARNING: the handoff has no fingerprint; the audited code state is unknown.\n",
+            c.id
+        ));
+        assert!(err.contains("Next: "), "{malformed}: {err}");
+        let refuse = loop_checked_refused(
+            c.blt_loop(&["accept", &c.id, "--reason", "x", "--no-audit"]),
+            &["accept"],
+            &format!("the round-01 handoff of {} is missing.", c.id),
+        );
+        assert!(refuse.contains("Next: "), "{malformed}: {refuse}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_fingerprint_reads_only_the_last_line() {
+    let c = Closer::new("fingerprint-last-malformed", "main", false, true, false);
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    let valid = format!("Fingerprint: {}", c.fingerprint);
+    for later in [
+        format!("{valid}\nFingerprint: broken"),
+        format!("{valid}\nFingerprint: HEAD 0000 diff 0000 untracked zz"),
+    ] {
+        fs::write(&handoff, text.replace(&valid, &later)).unwrap();
+        let status = c.loop_ok(&["status", &c.id]);
+        assert!(
+            status.contains(
+                "Code:  WARNING: the handoff has no fingerprint; the audited code state is unknown.\n"
+            ),
+            "{later}: {status}"
+        );
+        assert!(!status.contains("matches the handoff"), "{later}: {status}");
+        let err = c.refused(&format!(
+            "the code of {} is not the code of the last handoff.\nWARNING: the handoff has no fingerprint; the audited code state is unknown.\n",
+            c.id
+        ));
+        assert!(err.contains("Next: "), "{later}: {err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_fingerprint_with_a_changed_hash_and_remark_is_refused() {
+    let c = Closer::new("fingerprint-remark-changed", "main", false, true, false);
+    let mut changed = c.fingerprint.clone();
+    let last = changed.pop().unwrap();
+    changed.push(if last == '0' { '1' } else { '0' });
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    let remark = format!("Fingerprint: {changed} (remark)");
+    fs::write(
+        &handoff,
+        text.replace(&format!("Fingerprint: {}", c.fingerprint), &remark),
+    )
+    .unwrap();
+    let before = c.state();
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.contains(&format!(
+            "WARNING: CHANGED since the handoff.\n  handoff: {changed}\n  now:     {}\n",
+            c.fingerprint
+        )),
+        "{status}"
+    );
+    let err = c.refused(&format!(
+        "the code of {} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n  handoff: {changed}\n  now:     {}\n",
+        c.id, c.fingerprint
+    ));
+    assert!(err.contains("Next: "), "{err}");
+    assert_eq!(c.state(), before);
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_accept_lists_an_untracked_nested_repository() {
     let c = Closer::new("accept-nested-repo", "main", false, true, false);
     c.close();

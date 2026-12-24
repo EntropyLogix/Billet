@@ -589,7 +589,7 @@ fn preflight(
             ));
         }
     };
-    let recorded = issue::last_value(&files.handoff_bytes, b"Fingerprint: ", b"HEAD ");
+    let recorded = issue::recorded_fingerprint_text(&files.handoff_bytes);
     if changes_needed {
         if recorded.as_deref() != Some(current.as_slice()) {
             let message = format!(
@@ -913,7 +913,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let handoff_ok = issue::last_value(&handoff_bytes, b"Worktree: ", b"")
         .is_some_and(|v| !v.is_empty())
         && issue::last_value(&handoff_bytes, b"Branch: ", b"").is_some_and(|v| !v.is_empty())
-        && issue::last_value(&handoff_bytes, b"Fingerprint: ", b"HEAD ").is_some();
+        && issue::recorded_fingerprint_text(&handoff_bytes).is_some();
     if !handoff_ok {
         return crate::refuse(
             format!("the {round} handoff of {} is missing.", issue.id).as_bytes(),

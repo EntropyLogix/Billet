@@ -236,9 +236,55 @@ pub(crate) fn last_value(text: &[u8], prefix: &[u8], required_start: &[u8]) -> O
         .map(<[u8]>::to_vec)
 }
 
+fn is_fingerprint_token(token: &[u8]) -> bool {
+    !token.is_empty() && token.iter().all(u8::is_ascii_hexdigit)
+}
+
+fn fingerprint_value(line: &[u8]) -> Option<Vec<u8>> {
+    let rest = line.strip_prefix(b"Fingerprint: ")?;
+    let mut fields = rest
+        .split(|b| b.is_ascii_whitespace())
+        .filter(|field| !field.is_empty());
+    if fields.next()? != b"HEAD" {
+        return None;
+    }
+    let head = fields.next()?;
+    if head != b"none" && !is_fingerprint_token(head) {
+        return None;
+    }
+    if fields.next()? != b"diff" {
+        return None;
+    }
+    let diff = fields.next()?;
+    if !is_fingerprint_token(diff) {
+        return None;
+    }
+    if fields.next()? != b"untracked" {
+        return None;
+    }
+    let untracked = fields.next()?;
+    if !is_fingerprint_token(untracked) {
+        return None;
+    }
+    let mut value = b"HEAD ".to_vec();
+    value.extend_from_slice(head);
+    value.extend_from_slice(b" diff ");
+    value.extend_from_slice(diff);
+    value.extend_from_slice(b" untracked ");
+    value.extend_from_slice(untracked);
+    Some(value)
+}
+
+pub(crate) fn recorded_fingerprint_text(text: &[u8]) -> Option<Vec<u8>> {
+    crate::text::lines(text)
+        .rev()
+        .find(|line| line.starts_with(b"Fingerprint:"))
+        .and_then(fingerprint_value)
+}
+
 pub fn recorded_fingerprint(path: &Path) -> Option<Vec<u8>> {
     let text = fs::read(path).ok()?;
-    last_value(&text, b"Fingerprint: ", b"HEAD ")
+    recorded_fingerprint_text(&text)
 }
 
 pub fn value(path: &Path, key: &str) -> Option<String> {
